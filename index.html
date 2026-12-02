@@ -244,6 +244,7 @@ table.act td.g .rm{font-family:var(--mono);font-size:11.5px;background:var(--pap
     </div>
     <div class="top-right">
       <span class="sync" id="sync" role="status"><span class="dot"></span><span id="syncText">Loading…</span></span>
+      <a class="btn primary" href="#activities" id="toAct">Activities ↓</a>
       <a class="btn" href="https://docs.google.com/spreadsheets/d/1ULFNVIC2np-iJLZfD9l1A8FSV574t7u7Ac7SM2yCZD8/edit#gid=1246427595" target="_blank" rel="noopener">Open the sheet ↗</a>
     </div>
   </header>
@@ -307,7 +308,7 @@ table.act td.g .rm{font-family:var(--mono);font-size:11.5px;background:var(--pap
     </aside>
   </div>
 
-  <section class="panel" aria-labelledby="actTitle">
+  <section class="panel" id="activities" aria-labelledby="actTitle" style="scroll-margin-top:12px">
     <div class="panel-head"><h2 id="actTitle">Activities</h2><span class="foot" id="actInfo"></span></div>
     <div class="act-scroll"><table class="act" id="act"></table></div>
     <div class="act-note" id="actNote"></div>
@@ -998,7 +999,10 @@ function closeDrawer(){
   document.querySelectorAll(".bar.sel").forEach(e=>e.classList.remove("sel"));
 }
 
+let jumpedToAct = false;
+function jumpToActivities(){ const el = document.getElementById("activities"); if (el) el.scrollIntoView({behavior: "smooth", block: "start"}); }
 function renderAll(){ renderKpis(); renderBoard(); renderLegend(); renderAgenda(); renderExtras(); renderActivities();
+  if (!jumpedToAct && location.hash === "#activities" && DATA.length){ jumpedToAct = true; setTimeout(jumpToActivities, 50); }
   $("foot").textContent = DATA.length ? `${DATA.length} stays read from the booking map. Edit bookings in the sheet; this board follows it.` : ""; }
 
 /* ---------- events ---------- */
