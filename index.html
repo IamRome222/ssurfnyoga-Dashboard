@@ -841,6 +841,8 @@ const phoneFor = r => { for (let s = r, i = 0; s && i < 6; s = s.prevSeg, i++) i
    the sheet (package + "+1" extras); "+" adds an unbooked session. Ticks are shared through the Apps Script
    ("Activities" tab in the sheet); until that is available they stay in this browser. */
 const ACTS = [["SIB","Sauna & Ice Bath"],["S","Surfing"],["Y","Yoga"],["M","Massage"],["L","Laundry"]];
+// activities set by hand for a booking: every guest in it gets this same list (booking number -> per guest)
+const SAME_FOR_EACH = { "0226": {S:2, VA:1, Y:3, SIB:1, L:1} };   // Andreas and Julia
 let ACT = {}, ACT_LOCAL = {}, actShared = false, actError = "";
 try { ACT_LOCAL = JSON.parse(localStorage.getItem("rb-act") || "{}") || {}; } catch {}
 const saveLocal = () => { try { localStorage.setItem("rb-act", JSON.stringify(ACT_LOCAL)); } catch {} };
@@ -881,7 +883,7 @@ function currentStays(){
     const names = splitNames(f.guest);
     if (names.length < 2) { out.push({...base, key, guest: f.guest, booked}); continue; }
     // "Lea and Katja": one row each, with their own sessions where the sheet has them per bed/column
-    const each = perPerson(segs, names);
+    const each = SAME_FOR_EACH[f.bk] ? names.map(() => ({...SAME_FOR_EACH[f.bk]})) : perPerson(segs, names);
     names.forEach((nm, i) => out.push({...base, key: key + "|" + nm, guest: nm, group: f.guest, booked: each[i]}));
   }
   const order = id => { const i = ROOMS.findIndex(x => x.id === id); return i < 0 ? 99 : i; };
