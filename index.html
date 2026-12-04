@@ -977,6 +977,8 @@ const phoneFor = r => { for (let s = r, i = 0; s && i < 6; s = s.prevSeg, i++) i
 const ACTS = [["SIB","Sauna & Ice Bath"],["S","Surfing"],["Y","Yoga"],["M","Massage"],["L","Laundry"]];
 // activities set by hand for a booking: every guest in it gets this same list (booking number -> per guest)
 const SAME_FOR_EACH = { "0226": {S:2, VA:1, Y:3, SIB:1, L:1} };   // Andreas and Julia
+// stays left out of the Activities table and the Log screen (booking # or name, then the first night)
+const HIDE_FROM_ACTIVITIES = ["James|2026-11-29"];   // James, Bamboo House, 29 Nov – 20 Dec
 let ACT = {}, ACT_LOCAL = {}, actShared = false, actError = "";
 try { ACT_LOCAL = JSON.parse(localStorage.getItem("rb-act") || "{}") || {}; } catch {}
 const saveLocal = () => { try { localStorage.setItem("rb-act", JSON.stringify(ACT_LOCAL)); } catch {} };
@@ -1031,7 +1033,7 @@ function currentStays(){
     if (!active(r) || !isGuest(r)) continue;
     const segs = stayChain(r), f = segs[0], l = segs[segs.length-1];
     if (!(f.start <= TODAY && TODAY <= l.checkout)) continue;
-    const key = actKey(f); if (seen.has(key)) continue; seen.add(key);
+    const key = actKey(f); if (seen.has(key) || HIDE_FROM_ACTIVITIES.includes(key)) continue; seen.add(key);
     out.push(...stayRows(segs));
   }
   const order = id => { const i = ROOMS.findIndex(x => x.id === id); return i < 0 ? 99 : i; };
