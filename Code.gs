@@ -9,6 +9,35 @@ const RANGE = "A8:M400";                 // header row (room letters) + one row 
 function doGet() {
   try {
     const ss = SpreadsheetApp.openById(SHEET_ID);
+    // the booking map only changes when the hourly copy runs, so it is kept for 5 minutes; activities are always read fresh
+    return json({ sheets: sheetsCached_(ss), activities: readActivities_(ss), generatedAt: new Date().toISOString() });
+  } catch (e) {
+    return json({ error: String(e) });
+  }
+}
+
+const CACHE_SECONDS = 300, CHUNK = 45000;   // the script cache holds at most 100 KB per entry
+function sheetsCached_(ss) {
+  const cache = CacheService.getScriptCache();
+  try {
+    const n = Number(cache.get("sheets:n")) || 0;
+    if (n) {
+      const keys = Array.from({ length: n }, (_, i) => "sheets:" + i), got = cache.getAll(keys);
+      if (keys.every(k => got[k] != null)) return JSON.parse(keys.map(k => got[k]).join(""));
+    }
+  } catch (e) {}
+  const sheets = readSheets_(ss);
+  try {
+    const s = JSON.stringify(sheets), parts = {};
+    for (let i = 0; i * CHUNK < s.length; i++) parts["sheets:" + i] = s.slice(i * CHUNK, (i + 1) * CHUNK);
+    cache.putAll(parts, CACHE_SECONDS);
+    cache.put("sheets:n", String(Object.keys(parts).length), CACHE_SECONDS);
+  } catch (e) {}
+  return sheets;
+}
+
+function readSheets_(ss) {
+  {
     const cutoff = new Date(Date.now() - 45 * 864e5);
     // Tabs named like "2026 2/2" (Jul–Dec, runs into Jan) and "2027 1/2" (Jan–Jun), oldest first.
     const tabs = ss.getSheets()
@@ -41,9 +70,7 @@ function doGet() {
         }]
       };
     });
-    return json({ sheets, activities: readActivities_(ss), generatedAt: new Date().toISOString() });
-  } catch (e) {
-    return json({ error: String(e) });
+    return sheets;
   }
 }
 
