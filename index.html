@@ -769,7 +769,9 @@ const onNight = (r, d) => active(r) && r.start <= d && d <= r.end;
 function unitsTaken(d){ const s = new Set(); for (const r of DATA) if (onNight(r,d)) for (const u of r.rooms) if (GUEST_UNITS.includes(u)) s.add(u); return s.size; }
 function renderKpis(){
   const t = TODAY;
-  const inHouse = DATA.filter(r => onNight(r,t) && isGuest(r));
+  // stays listed in HIDE_FROM_ACTIVITIES (e.g. James) are not counted as guests; yoga teachers are added on top
+  const notGuest = r => HIDE_FROM_ACTIVITIES.includes(actKey(stayChain(r)[0]));
+  const inHouse = DATA.filter(r => onNight(r,t) && isGuest(r) && !notGuest(r));
   const guests = inHouse.reduce((n,r)=>n+(r.pax||1),0);
   const taken = unitsTaken(t);
   const arrive = DATA.filter(r => active(r) && isGuest(r) && r.start===t && !r.prevSeg);
@@ -780,7 +782,7 @@ function renderKpis(){
   const occ30 = Math.round(nights/(30*GUEST_UNITS.length)*100);
   const tbc = DATA.filter(r => r.status==="Not yet confirmed" && r.end>=t);
   $("kpis").innerHTML = `
-    <div class="kpi"><span class="label">Guests in house tonight</span><span class="val">${guests}</span><span class="sub">${inHouse.length} booking${inHouse.length===1?"":"s"}</span></div>
+    <div class="kpi"><span class="label">Guests in house tonight</span><span class="val">${guests + YOGA_TEACHERS}</span><span class="sub">${guests} guest${guests===1?"":"s"} in ${inHouse.length} booking${inHouse.length===1?"":"s"}${YOGA_TEACHERS ? ` + ${YOGA_TEACHERS} yoga teacher${YOGA_TEACHERS===1?"":"s"}` : ""}</span></div>
     <div class="kpi"><span class="label">Rooms & beds taken</span><span class="val">${taken}<small> / ${GUEST_UNITS.length}</small></span><div class="meter"><i style="width:${taken/GUEST_UNITS.length*100}%"></i></div></div>
     <div class="kpi"><span class="label">Arriving today</span><span class="val">${arrive.length}</span><span class="sub">${pickups.length ? pickups.length+" pick-up"+(pickups.length>1?"s":"")+" · " : ""}${arriveTm.length} tomorrow</span></div>
     <div class="kpi"><span class="label">Leaving today</span><span class="val">${depart.length}</span><span class="sub">${depart.map(r=>esc(r.guest)).join(", ") || "No check-outs"}</span></div>
@@ -1000,7 +1002,9 @@ const ACTS = [["SIB","Sauna & Ice Bath"],["S","Surfing"],["Y","Yoga"],["M","Mass
 // activities set by hand for a booking: every guest in it gets this same list (booking number -> per guest)
 const SAME_FOR_EACH = { "0226": {S:2, VA:1, Y:3, SIB:1, L:1} };   // Andreas and Julia
 // stays left out of the Activities table and the Log screen (booking # or name, then the first night)
-const HIDE_FROM_ACTIVITIES = ["James|2026-11-29"];   // James, Bamboo House, 29 Nov – 20 Dec
+const HIDE_FROM_ACTIVITIES = ["James|2026-11-29"];   // James, Bamboo House, 29 Nov – 20 Dec (also not counted as a guest)
+// added to "Guests in house tonight"
+const YOGA_TEACHERS = 2;
 let ACT = {}, ACT_LOCAL = {}, actShared = false, actError = "";
 try { ACT_LOCAL = JSON.parse(localStorage.getItem("rb-act") || "{}") || {}; } catch {}
 const saveLocal = () => { try { localStorage.setItem("rb-act", JSON.stringify(ACT_LOCAL)); } catch {} };
