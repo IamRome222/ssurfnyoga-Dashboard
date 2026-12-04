@@ -279,8 +279,12 @@ body.logmode .wrap{display:none}
 .lg-sel{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13.5px;min-height:26px}
 .lg-sel b{font-weight:600}
 .lg-acts{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
-.lg-a{display:grid;gap:2px;justify-items:center;align-content:center;min-height:62px;padding:6px 4px;border:1.5px solid var(--accent);border-radius:12px;background:var(--accent);color:var(--surface);cursor:pointer;font-weight:600;font-size:14px;line-height:1.15;min-width:0}
-.lg-a small{font-size:11px;font-weight:500;opacity:.85;font-variant-numeric:tabular-nums;white-space:nowrap}
+.lg-a{display:grid;gap:2px;justify-items:center;align-content:center;min-height:62px;padding:6px 2px;border:1.5px solid var(--accent);border-radius:12px;background:var(--accent);color:var(--surface);cursor:pointer;font-weight:600;font-size:14px;line-height:1.15;min-width:0;overflow:hidden;text-align:center}
+.lg-a > span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lg-a small{font-size:11px;font-weight:500;opacity:.9;font-variant-numeric:tabular-nums;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.lg-a.addon{background:var(--warn);border-color:var(--warn)}
+.lg-sel > span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lg-sel > span:last-child{flex:none;display:flex;gap:4px}
 .lg-a:disabled{background:var(--paper);border-color:var(--line);color:var(--muted);cursor:default}
 .lg-a:not(:disabled):active{transform:scale(.97)}
 .lg-toast{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13.5px;border-radius:10px;padding:8px 10px;background:var(--accent-soft)}
@@ -288,7 +292,7 @@ body.logmode .wrap{display:none}
 .lg-toast[hidden]{display:none}
 .lg-save{font-size:12.5px;color:var(--muted)}
 .lg-save.warn{color:var(--warn);font-weight:600}
-@media (max-width:420px){.lg-guests{grid-template-columns:repeat(2,minmax(0,1fr))}.lg-a{font-size:13px}}
+@media (max-width:420px){.lg-guests{grid-template-columns:repeat(2,minmax(0,1fr))}.lg-a{font-size:12.5px}.lg-acts{gap:4px}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 @media (max-width:600px){.search input{width:140px}.range-label{min-width:0}.facts{grid-template-columns:repeat(2,1fr)}}
 </style>
@@ -1207,9 +1211,11 @@ function renderLog(){
     : `<span class="foot">Tap the guests who took part, then what they did.</span>${stays.length ? `<button type="button" class="linkbtn" id="lgAll">Select all</button>` : ""}`;
   $("lgActs").innerHTML = LOG_ACTS.map(([c, short, long]) => {
     let sub = "";
-    if (sel.length === 1){ const s = sel[0], d = doneOf(s.key, c), b = s.booked[c] || 0, pk = s.base[c] || 0; sub = d >= pk ? `${d}/${b} · next is add-on` : `${d}/${b}`; if (!b) sub = d ? `${d} add-on${d === 1 ? "" : "s"}` : "not booked"; }
+    // one guest: "done/booked"; when the next tap would be an add-on the button turns orange and says so
+    let addon = false;
+    if (sel.length === 1){ const s = sel[0], d = doneOf(s.key, c), b = s.booked[c] || 0, pk = s.base[c] || 0; addon = d >= pk; sub = `${d}/${b}`; }
     else if (sel.length > 1) sub = "+1 each";
-    return `<button type="button" class="lg-a" data-a="${c}" ${sel.length && STAFF ? "" : "disabled"} aria-label="Log ${long}${sel.length ? " for " + esc(joinNames(sel.map(s => s.guest))) : ""}">${short}${sub ? `<small>${sub}</small>` : ""}</button>`;
+    return `<button type="button" class="lg-a${addon && sel.length && STAFF ? " addon" : ""}" data-a="${c}" ${sel.length && STAFF ? "" : "disabled"} aria-label="Log ${long}${sel.length ? " for " + esc(joinNames(sel.map(s => s.guest))) : ""}${addon ? " (add-on)" : ""}"><span>${short}</span>${sub ? `<small>${sub}</small>` : ""}${addon ? `<small>add-on</small>` : ""}</button>`;
   }).join("");
   // this phone's log for today
   const today = RECENT.filter(e => sameDay(e.at));
