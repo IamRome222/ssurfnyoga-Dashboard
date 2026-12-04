@@ -10,7 +10,7 @@ function doGet() {
   try {
     const ss = SpreadsheetApp.openById(SHEET_ID);
     // the booking map only changes when the hourly copy runs, so it is kept for 5 minutes; activities are always read fresh
-    return json({ sheets: sheetsCached_(ss), activities: readActivities_(ss), generatedAt: new Date().toISOString() });
+    return json({ sheets: sheetsCached_(ss), activities: readActivities_(ss), sync: readSync_(ss), generatedAt: new Date().toISOString() });
   } catch (e) {
     return json({ error: String(e) });
   }
@@ -117,11 +117,40 @@ function alreadyLogged_(lg, id) {
   return lg.getRange(last - n + 1, 8, n, 1).getValues().some(r => String(r[0]) === id);
 }
 
+/* ---------- "Sync Bookinglayer" button ----------
+ * The board POSTs {type: "sync", by}. A request is added to the "Sync requests" tab (only one waits at a time).
+ * Claude's hourly scheduled task picks up a Waiting request, sets it to Running, syncs Bookinglayer,
+ * then writes Done, the finish time and a one-line result.
+ */
+const SYNC_TAB = "Sync requests";
+const SYNC_HEAD = ["Requested at", "Requested by", "Status", "Finished at", "Result"];
+
+function syncSheet_(ss) {
+  let sh = ss.getSheetByName(SYNC_TAB);
+  if (!sh) { sh = ss.insertSheet(SYNC_TAB); sh.getRange(1, 1, 1, SYNC_HEAD.length).setValues([SYNC_HEAD]); sh.setFrozenRows(1); }
+  return sh;
+}
+function readSync_(ss) {
+  const sh = ss.getSheetByName(SYNC_TAB);
+  if (!sh || sh.getLastRow() < 2) return [];
+  const n = Math.min(5, sh.getLastRow() - 1);
+  const iso = v => v instanceof Date ? v.toISOString() : String(v || "");
+  return sh.getRange(sh.getLastRow() - n + 1, 1, n, SYNC_HEAD.length).getValues().reverse()
+    .map(r => ({ at: iso(r[0]), by: String(r[1] || ""), status: String(r[2] || ""), done: iso(r[3]), result: String(r[4] || "") }));
+}
+function requestSync_(ss, by) {
+  const sh = syncSheet_(ss);
+  const open = readSync_(ss).find(r => r.status === "Waiting" || r.status === "Running");
+  if (!open) sh.appendRow([new Date(), by || "", "Waiting", "", ""]);
+  return json({ ok: true, already: !!open, sync: readSync_(ss) });
+}
+
 function doPost(e) {
   const lock = LockService.getScriptLock();
   try {
     lock.waitLock(10000);
     const b = JSON.parse((e && e.postData && e.postData.contents) || "{}");
+    if (b.type === "sync") return requestSync_(SpreadsheetApp.openById(SHEET_ID), String(b.by || "").slice(0, 60));
     const key = String(b.key || "").slice(0, 120), code = String(b.code || "");
     const id = String(b.id || "").slice(0, 120), by = String(b.by || "").slice(0, 60);
     if (!key || !ACT_CODES[code]) return json({ error: "bad request" });

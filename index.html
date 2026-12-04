@@ -233,6 +233,17 @@ table.act td.g .rm{font-family:var(--mono);font-size:11.5px;background:var(--pap
 .money{font-family:var(--mono);font-weight:600;color:var(--ink)}
 .xopt{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted);padding:8px 16px 0}
 .item .meta .tag{margin-top:4px}
+/* ---------- Sync Bookinglayer: a request the hourly Claude task picks up ---------- */
+.blstat{font-size:12.5px;color:var(--muted);max-width:75ch;margin:0}
+.blstat b{color:var(--ink);font-weight:600}
+.blcard{position:fixed;z-index:30;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom, 0px));width:min(460px, calc(100% - 32px));background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:0 18px 40px -12px rgba(19,35,40,.35);padding:16px;display:grid;gap:10px}
+.blcard h3{margin:0;font-family:var(--display);font-size:19px}
+.blcard p{margin:0;font-size:14px;color:var(--muted)}
+.blcard .row2{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;align-items:center}
+.blcard input{flex:1 1 160px;min-width:0;border:1px solid var(--line);background:var(--paper);border-radius:8px;padding:8px 10px;font-size:16px}
+.blcard .st{font-size:13px;border-radius:10px;padding:8px 10px;background:var(--accent-soft)}
+.blcard .st.warn{background:var(--warn-soft)}
+
 /* ---------- Log screen (#log): phone-first, tap guests then tap what they did ---------- */
 body.logmode .wrap{display:none}
 .logv{max-width:760px;margin:0 auto;padding-top:16px;padding-left:max(16px, env(safe-area-inset-left, 0px));padding-right:max(16px, env(safe-area-inset-right, 0px));display:grid;gap:14px}
@@ -292,11 +303,13 @@ body.logmode .wrap{display:none}
       <span class="sync" id="sync" role="status"><span class="dot"></span><span id="syncText">Loading…</span></span>
       <a class="btn primary" href="#log" id="toLog">Log activity</a>
       <a class="btn" href="#activities" id="toAct">Activities ↓</a>
+      <button type="button" class="btn" id="blOpen">Sync Bookinglayer</button>
       <a class="btn" href="https://docs.google.com/spreadsheets/d/1ULFNVIC2np-iJLZfD9l1A8FSV574t7u7Ac7SM2yCZD8/edit#gid=1246427595" target="_blank" rel="noopener">Open the sheet ↗</a>
     </div>
   </header>
 
   <div class="notice" id="notice" role="alert"></div>
+  <p class="blstat" id="blStat" hidden></p>
 
   <section class="kpis" id="kpis" aria-label="Today at a glance"></section>
 
@@ -372,6 +385,7 @@ body.logmode .wrap{display:none}
     <span class="lg-date" id="lgDate"></span>
   </div>
   <div class="lg-who" id="lgWho"></div>
+  <div class="lg-who" style="justify-content:space-between"><span class="blstat" id="blStatLog">Bookinglayer is updated from Activities.</span><button type="button" class="btn" id="blOpenLog">Sync Bookinglayer</button></div>
   <div class="lg-head"><h2>Who took part?</h2><span class="foot" id="lgCount"></span></div>
   <div class="lg-guests" id="lgGuests"></div>
   <div class="lg-head"><h2>Logged on this phone today</h2><span class="lg-save" id="lgSave"></span></div>
@@ -383,6 +397,7 @@ body.logmode .wrap{display:none}
   </div>
 </section>
 
+<div class="blcard" id="blCard" role="dialog" aria-labelledby="blTitle" hidden></div>
 <div class="scrim" id="scrim"></div>
 <aside class="drawer" id="drawer" aria-hidden="true" aria-labelledby="dName" role="dialog">
   <div class="dhead" id="dHead">
@@ -1347,6 +1362,51 @@ route();
 renderAll();
 setSync("", "Connecting to the sheet…");
 
+/* ---------- Sync Bookinglayer ----------
+   The button adds a request to the sheet's "Sync requests" tab. Claude's hourly task (7am–10pm) picks it up,
+   adds the Activities add-ons that are missing in Bookinglayer (asking the owner first) and writes the result. */
+let SYNC = [];          // latest requests, newest first: {at, by, status, done, result}
+const syncOpen = () => SYNC.find(r => r.status === "Waiting" || r.status === "Running");
+const shortTime = iso => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}); };
+function syncLine(){
+  const o = syncOpen(), last = SYNC.find(r => r.status === "Done" || r.status === "Failed");
+  if (o && o.status === "Running") return `<b>Bookinglayer sync running</b> · requested ${esc(shortTime(o.at))}${o.by ? " by " + esc(o.by) : ""}`;
+  if (o) return `<b>Bookinglayer sync requested</b> ${esc(shortTime(o.at))}${o.by ? " by " + esc(o.by) : ""} · runs within the hour (7am–10pm)`;
+  if (last) return `Last Bookinglayer sync ${esc(shortTime(last.done || last.at))}${last.result ? " · " + esc(last.result) : ""}`;
+  return "";
+}
+function renderSync(){
+  const line = syncLine();
+  const st = $("blStat"); st.hidden = !line; st.innerHTML = line;
+  $("blStatLog").innerHTML = line || "Bookinglayer is updated from Activities.";
+  const o = syncOpen();
+  for (const id of ["blOpen", "blOpenLog"]) $(id).textContent = o ? (o.status === "Running" ? "Sync running…" : "Sync requested") : "Sync Bookinglayer";
+}
+function openSyncCard(msg){
+  const o = syncOpen(), c = $("blCard");
+  c.innerHTML = `<h3 id="blTitle">Sync Bookinglayer</h3>`
+    + (o ? `<p class="st">${syncLine()}</p><div class="row2"><button type="button" class="btn" id="blClose">Close</button></div>`
+         : `<p>Claude adds the sessions ticked in Activities that are missing in Bookinglayer, for every guest in house, then re-applies the discount and writes the guest messages for anyone leaving today or tomorrow. It runs within the hour (7am–10pm) and asks before adding anything.</p>`
+         + (STAFF ? "" : `<div class="row2"><input id="blName" type="text" placeholder="Your name" maxlength="40" autocomplete="name" aria-label="Your name"></div>`)
+         + (msg ? `<p class="st warn">${esc(msg)}</p>` : "")
+         + `<div class="row2"><button type="button" class="btn" id="blClose">Cancel</button><button type="button" class="btn primary" id="blGo">Request sync</button></div>`);
+  c.hidden = false;
+  const f = $("blName") || $("blGo") || $("blClose"); if (f) f.focus();
+}
+async function requestSync(){
+  const n = $("blName"); if (n){ const v = n.value.trim().slice(0, 40); if (!v) return openSyncCard("Add your name first."); STAFF = v; try { localStorage.setItem("rb-staff", v); } catch {} }
+  const go = $("blGo"); if (go){ go.disabled = true; go.textContent = "Sending…"; }
+  try {
+    const r = await fetch(SCRIPT_URL, {method: "POST", headers: {"Content-Type": "text/plain;charset=utf-8"}, body: JSON.stringify({type: "sync", by: STAFF})});
+    const j = await r.json();
+    if (!j || !j.ok) throw new Error((j && j.error) || "not sent");
+    SYNC = j.sync || []; renderSync(); openSyncCard();
+  } catch (e) { openSyncCard("Couldn't send the request just now. Check the connection and try again."); }
+}
+for (const id of ["blOpen", "blOpenLog"]) $(id).addEventListener("click", () => openSyncCard());
+$("blCard").addEventListener("click", e => { if (e.target.closest("#blClose")) $("blCard").hidden = true; else if (e.target.closest("#blGo")) requestSync(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape") $("blCard").hidden = true; });
+
 /* ---------- live data ----------
    Two ways in:
    1. SCRIPT_URL set  -> fetch JSON from the Google Apps Script web app (works on GitHub Pages / any host)
@@ -1359,6 +1419,7 @@ function apply(res, storedAt){
   if (!rows){ setSync("warn", "The sheet sent an answer the board can't read" + (lastGood ? " · last sync " + hhmm(lastGood) : ""), {label:"Try again", fn: () => refresh()}); return; }
   DATA = rows; lastGood = storedAt || Date.now();
   if (res && Array.isArray(res.activities)) loadActivities(res.activities);
+  if (res && Array.isArray(res.sync)){ SYNC = res.sync; renderSync(); }
   notice(""); renderAll();
   if (selected) openDrawer(selected);
   setSync("live", `Live from Google Sheets · ${hhmm(lastGood)}`, {label:"Refresh", fn: () => refresh()});
