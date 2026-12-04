@@ -994,12 +994,12 @@ function stayChain(r){
 const shortRange = (a, b) => { const A = dt(a), B = dt(b); return A.getUTCMonth() === B.getUTCMonth() ? `${A.getUTCDate()}–${fmt(b)}` : `${fmt(a)} – ${fmt(b)}`; };
 const splitNames = g => String(g).split(/\s*(?:,|&|\band\b)\s*/i).map(x => x.trim()).filter(Boolean);
 // sessions per person: one column/bed each when the sheet has exactly one per person, otherwise shared out evenly
-function perPerson(segs, names){
+function perPerson(segs, names, packageOnly){
   const n = names.length, slots = [];
   for (const s of segs) (s.parts || []).forEach((p, i) => {
     const q = slots[i] || (slots[i] = {});
     for (const k in p.svc) q[k] = (q[k]||0) + p.svc[k];
-    for (const k in (p.extra||{})) q[k] = (q[k]||0) + p.extra[k];
+    if (!packageOnly) for (const k in (p.extra||{})) q[k] = (q[k]||0) + p.extra[k];
   });
   const used = slots.filter(q => q && Object.keys(q).length);
   if (used.length === n) return used;
@@ -1012,21 +1012,23 @@ const hasCounts = p => ACTS.some(([c]) => (p + "|" + c) in ACT) || QUEUE.some(q 
 // one row per person for a whole stay (room moves included); booked = sessions in the sheet (package + "+1")
 function stayRows(segs){
   const f = segs[0], l = segs[segs.length-1], key = actKey(f);
-  const booked = {};
-  for (const s of segs){ for (const c in s.svc) booked[c] = (booked[c]||0) + s.svc[c]; for (const c in (s.extra||{})) booked[c] = (booked[c]||0) + s.extra[c]; }
+  // booked = the sheet's sessions (package + "+1"); base = the package part only (the number before any "+")
+  const booked = {}, base = {};
+  for (const s of segs){ for (const c in s.svc){ booked[c] = (booked[c]||0) + s.svc[c]; base[c] = (base[c]||0) + s.svc[c]; } for (const c in (s.extra||{})) booked[c] = (booked[c]||0) + s.extra[c]; }
   const now = segs.find(s => s.start <= TODAY && TODAY <= s.end) || l;
-  const base = {pax: f.pax, rooms: now.rooms, start: f.start, checkout: l.checkout, leaving: l.checkout === TODAY, arriving: f.start === TODAY, id: now.id, bk: f.bk};
+  const base0 = {pax: f.pax, rooms: now.rooms, start: f.start, checkout: l.checkout, leaving: l.checkout === TODAY, arriving: f.start === TODAY, id: now.id, bk: f.bk};
   const names = splitNames(f.guest);
-  if (names.length < 2) return [{...base, key, guest: f.guest, booked}];
+  if (names.length < 2) return [{...base0, key, guest: f.guest, booked, base}];
   // "Lea and Katja": one row each, with their own sessions where the sheet has them per bed/column
   const each = SAME_FOR_EACH[f.bk] ? names.map(() => ({...SAME_FOR_EACH[f.bk]})) : perPerson(segs, names);
+  const pkgs = SAME_FOR_EACH[f.bk] ? names.map(() => ({...SAME_FOR_EACH[f.bk]})) : perPerson(segs, names, true);
   // a group spread over beds (one bed each): show each guest's own bed
-  const own = base.rooms.length === names.length && base.rooms.length > 1;
+  const own = base0.rooms.length === names.length && base0.rooms.length > 1;
   return names.map((nm, i) => {
     // counts saved before groups were joined into one booking were kept under the guest's own name
     const nk = key + "|" + nm, legacy = [nm + "|" + isoDay(f.start), ...(i === 0 && f.bk ? ["#" + f.bk + "|" + isoDay(f.start)] : [])];
     const k = hasCounts(nk) ? nk : (legacy.find(hasCounts) || nk);
-    return {...base, rooms: own ? [base.rooms[i]] : base.rooms, key: k, guest: nm, group: f.guest, booked: each[i]};
+    return {...base0, rooms: own ? [base0.rooms[i]] : base0.rooms, key: k, guest: nm, group: f.guest, booked: each[i], base: pkgs[i]};
   });
 }
 function currentStays(){
@@ -1041,19 +1043,24 @@ function currentStays(){
   const order = id => { const i = ROOMS.findIndex(x => x.id === id); return i < 0 ? 99 : i; };
   return out.sort((a,b) => order(a.rooms[0]) - order(b.rooms[0]) || a.start - b.start);
 }
-// sessions logged beyond what the sheet booked = additionals to charge (counted once, on the stay's first room)
-function loggedExtra(r){
+// THE ACTIVITIES RULE: what is ticked or logged in Activities is what the guest did. Every session beyond the
+// package (the sheet's number before any "+") is an add-on to charge. Counted once, on the stay's first room.
+// Stays nobody ticked in Activities (e.g. before it existed) fall back to the "+1" written in the sheet.
+function activityExtras(r){
+  const rows = stayRows(stayChain(r));
+  if (!rows.some(p => hasCounts(p.key))) return null;
   const o = {};
-  if (r.prevSeg || !Object.keys(ACT).length && !QUEUE.length) return o;
-  for (const p of stayRows(stayChain(r))) for (const [c] of ACTS){
-    const x = doneOf(p.key, c) - (p.booked[c] || 0);
+  for (const p of rows) for (const [c] of ACTS){
+    const x = doneOf(p.key, c) - (p.base[c] || 0);
     if (x > 0) o[c] = (o[c] || 0) + x;
   }
   return o;
 }
 function extrasOf(r){
-  const o = {...(r.extra || {})}, lx = loggedExtra(r);
-  for (const k in lx) o[k] = (o[k] || 0) + lx[k];
+  const ax = r.prevSeg ? {} : activityExtras(r);
+  if (!ax) return {...(r.extra || {})};
+  const o = {...ax};
+  for (const [k] of SVC) if (!ACTS.some(([c]) => c === k) && (r.extra || {})[k]) o[k] = r.extra[k];   // not in Activities (video analysis, workshops): from the sheet
   return o;
 }
 
@@ -1113,12 +1120,12 @@ function renderActivities(){
       + `${st.group ? `<span class="w">with ${esc(splitNames(st.group).filter(x => x !== st.guest).join(", "))} · </span>` : ""}${shortRange(st.start, st.checkout)}`
       + `${st.arriving ? `<span class="w"> · arrived today</span>` : ""}${st.leaving ? `<span class="w"> · leaves today</span>` : ""}</div></td>`;
     for (const [c] of ACTS){
-      const booked = st.booked[c] || 0, done = doneOf(st.key, c), n = Math.max(booked, done);
+      const booked = st.booked[c] || 0, pkg = st.base[c] || 0, done = doneOf(st.key, c), n = Math.max(booked, done);
       let boxes = "";
-      for (let i = 0; i < n; i++) boxes += `<button type="button" class="tick${i < done ? " on" : ""}${i >= booked ? " xtra" : ""}" data-s="${si}" data-c="${c}" data-i="${i}" aria-label="${esc(st.guest)}: ${c} session ${i+1}${i < done ? ", done" : ""}">${i < done ? "✓" : ""}</button>`;
+      for (let i = 0; i < n; i++) boxes += `<button type="button" class="tick${i < done ? " on" : ""}${i >= pkg ? " xtra" : ""}" data-s="${si}" data-c="${c}" data-i="${i}" aria-label="${esc(st.guest)}: ${c} session ${i+1}${i < done ? ", done" : ""}">${i < done ? "✓" : ""}</button>`;
       boxes += `<button type="button" class="tick add" data-s="${si}" data-c="${c}" data-add="1" title="Add a session that wasn't booked" aria-label="${esc(st.guest)}: add ${c} session">+</button>`;
-      const cnt = !n ? "" : !booked ? `<span class="cnt">${done} extra</span>`
-        : `<span class="cnt${done >= booked ? " full" : ""}">${done}/${booked}${done > booked ? " +" + (done - booked) + " extra" : ""}</span>`;
+      const cnt = !n ? "" : !booked ? `<span class="cnt">${done} add-on${done === 1 ? "" : "s"}</span>`
+        : `<span class="cnt${done >= booked ? " full" : ""}">${done}/${booked}${done > pkg ? " · " + (done - pkg) + " add-on" + (done - pkg === 1 ? "" : "s") : ""}</span>`;
       h += `<td><div class="ticks">${boxes}${cnt}</div></td>`;
     }
     h += `</tr>`;
@@ -1127,7 +1134,7 @@ function renderActivities(){
   $("act").__stays = stays;
   const pending = QUEUE.length;
   const note = $("actNote");
-  if (typeof SCRIPT_URL !== "undefined" && SCRIPT_URL && !pending){ note.className = "act-note"; note.textContent = "Saved to the Activities tab in the sheet, so everyone sees the same ticks. Boxes = sessions booked in the sheet; dashed boxes are extra sessions and go on the guest's bill."; }
+  if (typeof SCRIPT_URL !== "undefined" && SCRIPT_URL && !pending){ note.className = "act-note"; note.textContent = "Saved to the Activities tab in the sheet, so everyone sees the same ticks. Boxes = sessions booked in the sheet. Dashed boxes are add-ons (beyond the package): ticked ones are charged."; }
   else if (typeof SCRIPT_URL !== "undefined" && SCRIPT_URL){ note.className = "act-note warn"; note.textContent = `${pending} change${pending === 1 ? "" : "s"} not in the sheet yet. They're kept on this device and sent when the connection is back.${actError ? " Last error: " + actError : ""}`; }
   else { note.className = "act-note"; note.textContent = "Ticks are saved in this browser."; }
 }
@@ -1170,7 +1177,7 @@ function renderLog(){
   $("lgGuests").innerHTML = stays.length ? stays.map(st => {
     const counts = LOG_ACTS.map(([c, short]) => {
       const b = st.booked[c] || 0, d = doneOf(st.key, c);
-      return (b || d) ? `<span class="${d > b ? "x" : ""}">${short} ${d}/${b}</span>` : "";
+      return (b || d) ? `<span class="${d > (st.base[c] || 0) ? "x" : ""}">${short} ${d}/${b}</span>` : "";
     }).filter(Boolean).join(" · ");
     const tag = st.leaving ? "Leaves today" : st.arriving ? "Arrived today" : "";
     return `<button type="button" class="lg-g" data-k="${esc(st.key)}" aria-pressed="${SELECTED.has(st.key)}">`
@@ -1184,7 +1191,7 @@ function renderLog(){
     : `<span class="foot">Tap the guests who took part, then what they did.</span>${stays.length ? `<button type="button" class="linkbtn" id="lgAll">Select all</button>` : ""}`;
   $("lgActs").innerHTML = LOG_ACTS.map(([c, short, long]) => {
     let sub = "";
-    if (sel.length === 1){ const s = sel[0], d = doneOf(s.key, c), b = s.booked[c] || 0; sub = d >= b && b ? `${d}/${b} · next is extra` : `${d}/${b}`; if (!b) sub = d ? `${d} extra` : "not booked"; }
+    if (sel.length === 1){ const s = sel[0], d = doneOf(s.key, c), b = s.booked[c] || 0, pk = s.base[c] || 0; sub = d >= pk ? `${d}/${b} · next is add-on` : `${d}/${b}`; if (!b) sub = d ? `${d} add-on${d === 1 ? "" : "s"}` : "not booked"; }
     else if (sel.length > 1) sub = "+1 each";
     return `<button type="button" class="lg-a" data-a="${c}" ${sel.length && STAFF ? "" : "disabled"} aria-label="Log ${long}${sel.length ? " for " + esc(joinNames(sel.map(s => s.guest))) : ""}">${short}${sub ? `<small>${sub}</small>` : ""}</button>`;
   }).join("");
@@ -1202,12 +1209,12 @@ function logActivity(code){
   if (!sel.length) return;
   if (!STAFF){ toast("Add your name first.", {warn: true}); const n = $("lgName"); if (n) n.focus(); return; }
   const lab = LOG_ACTS.find(a => a[0] === code)[2];
-  const extra = sel.filter(s => doneOf(s.key, code) + 1 > (s.booked[code] || 0)).map(s => s.guest);
+  const extra = sel.filter(s => doneOf(s.key, code) + 1 > (s.base[code] || 0)).map(s => s.guest);
   const e = {id: newId(), at: Date.now(), code, by: STAFF, people: sel.map(s => ({key: s.key, guest: s.guest}))};
   RECENT.unshift(e); saveRecent();
   SELECTED.clear();
   for (const p of e.people) step(p.key, code, 1, p.guest, e.id + ":" + p.key);
-  toast(`${esc(lab)} logged for ${esc(joinNames(e.people.map(p => p.guest)))}.` + (extra.length ? ` Extra for ${esc(joinNames(extra))}: goes on their bill.` : ""), {undo: e.id, warn: !!extra.length});
+  toast(`${esc(lab)} logged for ${esc(joinNames(e.people.map(p => p.guest)))}.` + (extra.length ? ` Add-on for ${esc(joinNames(extra))}: checked against Bookinglayer tonight.` : ""), {undo: e.id, warn: !!extra.length});
 }
 function undoEntry(id){
   const e = RECENT.find(x => x.id === id); if (!e || e.undone) return;
@@ -1282,7 +1289,7 @@ function openDrawer(id){
   b += `<div class="dsec"><h4>Pick-ups & drop-offs</h4>${r.transfers.length ? trList(r).map(x=>`<span class="tag t">${esc(x.t)} · ${fmt(x.day,{wd:true})}${x.time?" · <b>"+esc(x.time)+"</b>":""}</span>`).join("") : `<span class="empty">None noted</span>`}</div>`;
   const tab = guestTab(r);
   if (tab.lines.length) b += `<div class="dsec"><h4>Tab · additionals at 30% off</h4>${tabTable(tab)}<div class="foot" style="margin-top:6px">Prices from the PRICE LIST tab (Nov 2025) with 30% off, in euros.${chargeTransfers ? "" : " Pick-ups and drop-offs are not charged (switch in the Additionals panel)."}</div></div>`;
-  if (exList) b += `<div class="dsec"><h4>Additionals</h4>${exList}<div class="foot" style="margin-top:6px">Extra sessions (the “+1” in the sheet, or logged beyond what was booked) and extra nights (“add 1 night”).</div></div>`;
+  if (exList) b += `<div class="dsec"><h4>Additionals</h4>${exList}<div class="foot" style="margin-top:6px">Add-on sessions (ticked or logged in Activities beyond the package) and extra nights (“add 1 night”).</div></div>`;
   b += `<div class="dsec"><h4>Add-ons</h4>${svc ? `<div class="svc">${svc}</div>` : `<span class="empty">${r.prevSeg ? "Logged on the first room of this stay" : "None noted"}</span>`}</div>`;
   if (r.notes) b += `<div class="dsec"><h4>Notes from the sheet</h4><div class="note">${esc(r.notes)}</div></div>`;
   if (rel.length) b += `<div class="dsec"><h4>Same booking</h4><div class="rel">${rel.map(x=>`<button data-id="${esc(x.id)}"><span><b>${esc(x.guest)}</b> · ${esc(x.rooms.join("/"))}</span><span class="foot">${fmt(x.start)} – ${fmt(x.checkout)}</span></button>`).join("")}</div></div>`;
