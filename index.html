@@ -367,7 +367,7 @@ body.logmode .wrap{display:none}
     </aside>
   </div>
 
-  <!-- hidden from the board; still opens with #activities at the end of the address -->
+  <!-- hidden: the Log screen (#log) replaces this table; counts still save to the sheet's Activities tab -->
   <section class="panel" id="activities" aria-labelledby="actTitle" style="scroll-margin-top:12px" hidden>
     <div class="panel-head"><h2 id="actTitle">Activities</h2><span class="foot" id="actInfo"></span></div>
     <div class="act-scroll"><table class="act" id="act"></table></div>
@@ -1254,7 +1254,8 @@ function saveName(){
   renderLog();
 }
 function route(){
-  $("activities").hidden = location.hash !== "#activities";
+  // old links to the Activities table open the Log screen instead
+  if (location.hash === "#activities") try { history.replaceState(null, "", "#log"); } catch {}
   const on = location.hash === "#log";
   document.body.classList.toggle("logmode", on);
   $("logView").hidden = !on;
