@@ -6,9 +6,10 @@
 const SHEET_ID = "1Ea1bH17heMyT8LHmT19-tthqGgQY5WcYphvMxoUC-jE";   // your synced copy of the booking map
 const RANGE = "A8:M400";                 // header row (room letters) + one row per date
 
-function doGet() {
+function doGet(e) {
   try {
     const ss = SpreadsheetApp.openById(SHEET_ID);
+    if (e && e.parameter && e.parameter.wa) return json({ whatsapp: whatsappFor_(ss, String(e.parameter.wa)) });
     // the booking map only changes when the hourly copy runs, so it is kept for 5 minutes; activities are always read fresh
     return json({ sheets: sheetsCached_(ss), activities: readActivities_(ss), sync: readSync_(ss), generatedAt: new Date().toISOString() });
   } catch (e) {
@@ -180,4 +181,42 @@ function hexToRgb(h) {
 }
 function json(o) {
   return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}
+
+/* ---------- WhatsApp buttons for arriving guests ----------
+ * GET ?wa=0242,0250 returns {whatsapp: {"0242": "4917...", ...}}: the booker's phone digits from the
+ * "Guest phones" tab, ONLY for bookings whose name cell "(0242)" is on a date from today to 6 days ahead
+ * (Asia/Manila). Every other booking number gets nothing, so the public board can't list all guests' phones.
+ */
+const MON3 = ["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"];
+function arrivingSoon_(sheets) {
+  const t = Utilities.formatDate(new Date(), "Asia/Manila", "yyyy-MM-dd").split("-").map(Number);
+  const today = Math.round(Date.UTC(t[0], t[1] - 1, t[2]) / 864e5), out = {};
+  for (const sh of sheets || []) {
+    let year = Number(((sh.properties && sh.properties.title) || "").match(/20\d\d/)) || t[0], last = -1;
+    for (const block of sh.data || []) for (const row of block.rowData || []) {
+      const v = (row.values || []).map(c => String((c && c.formattedValue) || ""));
+      const m = (v[0] || "").trim().match(/^([A-Za-zé]{3})[a-zé]*\.?\s+(\d{1,2})$/);
+      if (!m) continue;
+      const mi = MON3.indexOf(m[1].toLowerCase().replace("é", "e"));
+      if (mi < 0) continue;
+      if (last >= 0 && mi < last) year++;
+      last = mi;
+      const day = Math.round(Date.UTC(year, mi, Number(m[2])) / 864e5);
+      if (day < today || day > today + 6) continue;
+      for (const cell of v) for (const b of cell.matchAll(/\((\d{3,5})\)/g)) out[b[1]] = true;
+    }
+  }
+  return out;
+}
+function whatsappFor_(ss, list) {
+  const want = list.split(",").map(x => x.trim()).filter(x => /^\d{3,5}$/.test(x)).slice(0, 30);
+  if (!want.length) return {};
+  const soon = arrivingSoon_(sheetsCached_(ss)), sh = ss.getSheetByName("Guest phones"), out = {};
+  if (!sh || sh.getLastRow() < 1) return out;
+  for (const r of sh.getRange(1, 1, sh.getLastRow(), 4).getDisplayValues()) {
+    const bk = String(r[0] || "").trim().replace(/^\d{4}-/, ""), digits = String(r[3] || "").replace(/[^\d]/g, "");
+    if (want.includes(bk) && soon[bk] && digits.length >= 7) out[bk] = digits;
+  }
+  return out;
 }

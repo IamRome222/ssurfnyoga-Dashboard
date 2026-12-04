@@ -233,6 +233,10 @@ table.act td.g .rm{font-family:var(--mono);font-size:11.5px;background:var(--pap
 .money{font-family:var(--mono);font-weight:600;color:var(--ink)}
 .xopt{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted);padding:8px 16px 0}
 .item .meta .tag{margin-top:4px}
+.itemwrap{display:flex;align-items:center;gap:6px}
+.itemwrap .item{flex:1 1 auto;width:auto;margin-right:0;min-width:0}
+.wa{flex:none;display:inline-flex;align-items:center;min-height:32px;padding:0 10px;border-radius:999px;background:#1f9d55;color:#fff;font-size:12.5px;font-weight:600;text-decoration:none}
+.wa:hover{filter:brightness(1.08)}
 /* ---------- Sync Bookinglayer: a request the hourly Claude task picks up ---------- */
 .blstat{font-size:12.5px;color:var(--muted);max-width:75ch;margin:0}
 .blstat b{color:var(--ink);font-weight:600}
@@ -874,12 +878,15 @@ function itemHtml(r, kind){
   let meta = "";
   if (kind==="in"){
     const tr = trList(r).filter(x=>/pick/i.test(x.t)).map(x => x.t + (x.time ? " " + x.time : ""));
-    meta = [r.pkg && (PK[r.pkg]?.s||r.pkg), tr.join(", "), phoneFor(r)?.phone, r.status==="Not yet confirmed"?"not confirmed":""].filter(Boolean).join(" · ");
+    meta = [r.pkg && (PK[r.pkg]?.s||r.pkg), tr.join(", "), r.status==="Not yet confirmed"?"not confirmed":""].filter(Boolean).join(" · ");
   } else if (kind==="out"){
     const tr = trList(r).filter(x=>/drop/i.test(x.t)).map(x => x.t + (x.time ? " " + x.time : ""));
     meta = [tr.join(", "), r.extras].filter(Boolean).join(" · ") || "Check-out";
   } else meta = "Room move";
-  return `<button class="item" data-id="${esc(r.id)}">${ic}<span class="who">${esc(r.guest)}${r.pax>1?` <span class="tag">${r.pax} pax</span>`:""}</span><span class="rm">${esc(rooms)}</span><span class="meta">${esc(meta)}</span></button>`;
+  const btn = `<button class="item" data-id="${esc(r.id)}">${ic}<span class="who">${esc(r.guest)}${r.pax>1?` <span class="tag">${r.pax} pax</span>`:""}</span><span class="rm">${esc(rooms)}</span><span class="meta">${esc(meta)}</span></button>`;
+  // arriving guests: a WhatsApp button straight to the booker's chat; the number itself is not shown
+  const digits = kind==="in" && r.bk ? (WA[r.bk] || "") : "";
+  return /^\d{7,}$/.test(digits) ? `<div class="itemwrap">${btn}<a class="wa" href="https://wa.me/${digits}" target="_blank" rel="noopener" aria-label="WhatsApp ${esc(r.guest)}">WhatsApp</a></div>` : btn;
 }
 function renderAgenda(){
   let h = "";
@@ -1389,6 +1396,22 @@ route();
 renderAll();
 setSync("", "Connecting to the sheet…");
 
+/* ---------- WhatsApp numbers for guests arriving in the next 7 days ----------
+   Asked from the Apps Script (?wa=0242,0250), which answers only for bookings that really arrive within 7 days. */
+let WA = {}, waAsked = "";
+async function loadWhatsApp(){
+  if (typeof SCRIPT_URL === "undefined" || !SCRIPT_URL) return;
+  const bks = [...new Set(DATA.filter(r => active(r) && isGuest(r) && !r.prevSeg && r.bk && r.start >= TODAY && r.start < TODAY + 7).map(r => r.bk))].sort();
+  const ask = bks.join(",");
+  if (!ask || ask === waAsked) return;
+  waAsked = ask;
+  try {
+    const r = await fetch(SCRIPT_URL + (SCRIPT_URL.includes("?") ? "&" : "?") + "wa=" + encodeURIComponent(ask) + "&t=" + Date.now(), {cache: "no-store"});
+    const j = await r.json();
+    if (j && j.whatsapp && typeof j.whatsapp === "object"){ WA = j.whatsapp; renderAgenda(); }
+  } catch { waAsked = ""; }
+}
+
 /* ---------- Sync Bookinglayer ----------
    The button adds a request to the sheet's "Sync requests" tab. Claude's hourly task (7am–10pm) picks it up,
    adds the Activities add-ons that are missing in Bookinglayer (asking the owner first) and writes the result. */
@@ -1474,7 +1497,7 @@ if (SCRIPT_URL){
       UPDATING = false;
       apply(json, json.generatedAt ? Date.parse(json.generatedAt) : Date.now());
       try { localStorage.setItem("rb-cache", `{"at":${Date.now()},"data":${txt}}`); } catch {}
-      flush();
+      flush(); loadWhatsApp();
     } catch (e) {
       console.error(e);
       UPDATING = false;
