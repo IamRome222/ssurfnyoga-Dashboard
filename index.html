@@ -283,10 +283,16 @@ body.logmode .wrap{display:none}
 .lg-a > span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lg-a small{font-size:11px;font-weight:500;opacity:.9;font-variant-numeric:tabular-nums;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .lg-a.addon{background:var(--warn);border-color:var(--warn)}
+.lg-a.off{background:var(--paper);border-color:var(--line);color:var(--muted)}
+.lg-pm{display:grid;grid-template-columns:1fr 1fr;gap:4px;width:100%;margin-top:4px}
+.lg-pm button{min-height:34px;border:0;border-radius:8px;background:var(--surface);color:var(--ink);font-size:20px;font-weight:700;line-height:1;cursor:pointer;padding:0}
+.lg-pm button:disabled{opacity:.35;cursor:default}
+.lg-pm button:not(:disabled):active{transform:scale(.94)}
+.lg-a.off .lg-pm button{background:var(--surface)}
 .lg-sel > span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lg-sel > span:last-child{flex:none;display:flex;gap:4px}
-.lg-a:disabled{background:var(--paper);border-color:var(--line);color:var(--muted);cursor:default}
-.lg-a:not(:disabled):active{transform:scale(.97)}
+
+
 .lg-toast{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13.5px;border-radius:10px;padding:8px 10px;background:var(--accent-soft)}
 .lg-toast.warn{background:var(--warn-soft)}
 .lg-toast[hidden]{display:none}
@@ -1218,40 +1224,48 @@ function renderLog(){
     // one guest: "done/booked"; when the next tap would be an add-on the button turns orange and says so
     let addon = false;
     if (sel.length === 1){ const s = sel[0], d = doneOf(s.key, c), b = s.booked[c] || 0, pk = s.base[c] || 0; addon = d >= pk; sub = `${d}/${b}`; }
-    else if (sel.length > 1) sub = "+1 each";
-    return `<button type="button" class="lg-a${addon && sel.length && STAFF ? " addon" : ""}" data-a="${c}" ${sel.length && STAFF ? "" : "disabled"} aria-label="Log ${long}${sel.length ? " for " + esc(joinNames(sel.map(s => s.guest))) : ""}${addon ? " (add-on)" : ""}"><span>${short}</span>${sub ? `<small>${sub}</small>` : ""}${addon ? `<small>add-on</small>` : ""}</button>`;
+    else if (sel.length > 1) sub = "1 each";
+    const on = sel.length && STAFF, who = sel.length ? " for " + esc(joinNames(sel.map(s => s.guest))) : "";
+    const canRemove = on && sel.some(s => doneOf(s.key, c) > 0);
+    return `<div class="lg-a${!on ? " off" : addon ? " addon" : ""}"><span>${short}</span>${sub ? `<small>${sub}</small>` : ""}${on && addon ? `<small>add-on</small>` : ""}`
+      + `<div class="lg-pm"><button type="button" data-a="${c}" data-d="-1" ${canRemove ? "" : "disabled"} aria-label="Remove 1 ${long}${who}">−</button>`
+      + `<button type="button" data-a="${c}" data-d="1" ${on ? "" : "disabled"} aria-label="Add 1 ${long}${who}${addon ? " (add-on)" : ""}">+</button></div></div>`;
   }).join("");
   // this phone's log for today
   const today = RECENT.filter(e => sameDay(e.at));
   $("lgList").innerHTML = today.length ? today.map(e => {
     const lab = (LOG_ACTS.find(a => a[0] === e.code) || [])[2] || e.code;
-    return `<div class="lg-row${e.undone ? " undone" : ""}"><time>${clock(e.at)}</time><span class="what">${esc(lab)}${e.people.length > 1 ? " ×" + e.people.length : ""}<span class="who2">${esc(joinNames(e.people.map(p => p.guest)))}</span></span>`
+    return `<div class="lg-row${e.undone ? " undone" : ""}"><time>${clock(e.at)}</time><span class="what">${(e.delta || 1) < 0 ? "Removed " + esc(lab.toLowerCase()) : esc(lab)}${e.people.length > 1 ? " ×" + e.people.length : ""}<span class="who2">${esc(joinNames(e.people.map(p => p.guest)))}</span></span>`
       + (e.undone ? `<span class="foot">Undone</span>` : `<button type="button" class="linkbtn" data-undo="${esc(e.id)}">Undo</button>`) + `</div>`;
   }).join("") : `<p class="empty" style="padding:8px 0">Nothing logged on this phone today.</p>`;
   renderSaveState();
 }
-function logActivity(code){
-  const sel = currentStays().filter(s => SELECTED.has(s.key));
+// + adds 1 for every selected guest; − removes 1 (only from guests who have at least 1). The selection stays.
+function logActivity(code, delta = 1){
+  let sel = currentStays().filter(s => SELECTED.has(s.key));
   if (!sel.length) return;
   if (!STAFF){ toast("Add your name first.", {warn: true}); const n = $("lgName"); if (n) n.focus(); return; }
+  if (delta < 0) sel = sel.filter(s => doneOf(s.key, code) > 0);
+  if (!sel.length) return toast("Nothing to remove.", {warn: true});
   const lab = LOG_ACTS.find(a => a[0] === code)[2];
-  const extra = sel.filter(s => doneOf(s.key, code) + 1 > (s.base[code] || 0)).map(s => s.guest);
-  const e = {id: newId(), at: Date.now(), code, by: STAFF, people: sel.map(s => ({key: s.key, guest: s.guest}))};
+  const extra = delta > 0 ? sel.filter(s => doneOf(s.key, code) + 1 > (s.base[code] || 0)).map(s => s.guest) : [];
+  const e = {id: newId(), at: Date.now(), code, delta, by: STAFF, people: sel.map(s => ({key: s.key, guest: s.guest}))};
   RECENT.unshift(e); saveRecent();
-  SELECTED.clear();
-  for (const p of e.people) step(p.key, code, 1, p.guest, e.id + ":" + p.key);
-  toast(`${esc(lab)} logged for ${esc(joinNames(e.people.map(p => p.guest)))}.` + (extra.length ? ` Add-on for ${esc(joinNames(extra))}: checked against Bookinglayer tonight.` : ""), {undo: e.id, warn: !!extra.length});
+  for (const p of e.people) step(p.key, code, delta, p.guest, e.id + ":" + p.key);
+  const names = esc(joinNames(e.people.map(p => p.guest)));
+  toast(delta > 0 ? `${esc(lab)} added for ${names}.` + (extra.length ? ` Add-on for ${esc(joinNames(extra))}: checked against Bookinglayer tonight.` : "")
+                  : `${esc(lab)} removed for ${names}.`, {undo: e.id, warn: !!extra.length});
 }
 function undoEntry(id){
   const e = RECENT.find(x => x.id === id); if (!e || e.undone) return;
   e.undone = true; saveRecent();
-  for (const p of e.people) step(p.key, e.code, -1, p.guest, e.id + ":undo:" + p.key);
+  for (const p of e.people) step(p.key, e.code, -(e.delta || 1), p.guest, e.id + ":undo:" + p.key);
   toast("Undone.");
 }
 $("logView").addEventListener("click", ev => {
   const t = ev.target;
   const g = t.closest(".lg-g"); if (g){ const k = g.dataset.k; SELECTED.has(k) ? SELECTED.delete(k) : SELECTED.add(k); renderLog(); return; }
-  const a = t.closest(".lg-a"); if (a && !a.disabled){ logActivity(a.dataset.a); return; }
+  const pm = t.closest(".lg-pm button"); if (pm){ if (!pm.disabled) logActivity(pm.dataset.a, Number(pm.dataset.d)); return; }
   const u = t.closest("[data-undo]"); if (u){ undoEntry(u.dataset.undo); return; }
   if (t.closest("#lgAll")){ currentStays().forEach(s => SELECTED.add(s.key)); renderLog(); return; }
   if (t.closest("#lgClear")){ SELECTED.clear(); renderLog(); return; }
