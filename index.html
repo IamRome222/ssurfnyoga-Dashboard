@@ -302,7 +302,6 @@ body.logmode .wrap{display:none}
     <div class="top-right">
       <span class="sync" id="sync" role="status"><span class="dot"></span><span id="syncText">Loading…</span></span>
       <a class="btn primary" href="#log" id="toLog">Log activity</a>
-      <a class="btn" href="#activities" id="toAct">Activities ↓</a>
       <button type="button" class="btn" id="blOpen">Sync Bookinglayer</button>
       <a class="btn" href="https://docs.google.com/spreadsheets/d/1ULFNVIC2np-iJLZfD9l1A8FSV574t7u7Ac7SM2yCZD8/edit#gid=1246427595" target="_blank" rel="noopener">Open the sheet ↗</a>
     </div>
@@ -368,7 +367,8 @@ body.logmode .wrap{display:none}
     </aside>
   </div>
 
-  <section class="panel" id="activities" aria-labelledby="actTitle" style="scroll-margin-top:12px">
+  <!-- hidden from the board; still opens with #activities at the end of the address -->
+  <section class="panel" id="activities" aria-labelledby="actTitle" style="scroll-margin-top:12px" hidden>
     <div class="panel-head"><h2 id="actTitle">Activities</h2><span class="foot" id="actInfo"></span></div>
     <div class="act-scroll"><table class="act" id="act"></table></div>
     <div class="act-note" id="actNote"></div>
@@ -1254,6 +1254,7 @@ function saveName(){
   renderLog();
 }
 function route(){
+  $("activities").hidden = location.hash !== "#activities";
   const on = location.hash === "#log";
   document.body.classList.toggle("logmode", on);
   $("logView").hidden = !on;
