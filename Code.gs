@@ -215,7 +215,8 @@ function whatsappFor_(ss, list) {
   const soon = arrivingSoon_(sheetsCached_(ss)), sh = ss.getSheetByName("Guest phones"), out = {};
   if (!sh || sh.getLastRow() < 1) return out;
   for (const r of sh.getRange(1, 1, sh.getLastRow(), 4).getDisplayValues()) {
-    const bk = String(r[0] || "").trim().replace(/^\d{4}-/, ""), digits = String(r[3] || "").replace(/[^\d]/g, "");
+    // col A is "298", col B is "2026-0298": use B when present, and pad to 4 digits like "(0298)" on the map
+    const raw = String(r[1] || r[0] || "").trim().replace(/^\d{4}-/, ""), bk = /^\d+$/.test(raw) ? raw.padStart(4, "0") : raw, digits = String(r[3] || "").replace(/[^\d]/g, "");
     if (want.includes(bk) && soon[bk] && digits.length >= 7) out[bk] = digits;
   }
   return out;
