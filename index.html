@@ -65,6 +65,13 @@ h1{font-family:var(--display);font-weight:700;font-size:clamp(28px,3.4vw,40px);l
 .kpi .val{font-family:var(--display);font-weight:700;font-size:30px;line-height:1.1;font-variant-numeric:tabular-nums}
 .kpi .val small{font-size:16px;color:var(--muted);font-weight:600}
 .kpi .sub{font-size:12.5px;color:var(--muted)}
+.yt{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 8px;min-width:0;margin-top:8px;padding-top:8px;border-top:1px solid var(--line);font-size:12.5px;color:var(--muted)}
+.yt-pm{display:flex;align-items:center;gap:6px}
+.yt-pm b{min-width:1.6em;text-align:center;color:var(--ink);font-size:15px;font-variant-numeric:tabular-nums}
+.yt-pm button{width:32px;height:32px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink);font-size:19px;font-weight:700;line-height:1;cursor:pointer;padding:0}
+.yt-pm button:disabled{opacity:.35;cursor:default}
+.yt-pm button:not(:disabled):active{transform:scale(.94)}
+.yt .st{font-size:11.5px}
 .kpi.alert{border-color:var(--warn);background:linear-gradient(0deg,var(--warn-soft),var(--warn-soft)) , var(--surface)}
 .kpi.alert .val{color:var(--warn)}
 .meter{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin-top:6px}
@@ -792,7 +799,7 @@ function renderKpis(){
   const occ30 = Math.round(nights/(30*GUEST_UNITS.length)*100);
   const tbc = DATA.filter(r => r.status==="Not yet confirmed" && r.end>=t);
   $("kpis").innerHTML = `
-    <div class="kpi"><span class="label">Guests in house tonight</span><span class="val">${guests + YOGA_TEACHERS}</span><span class="sub">${guests} guest${guests===1?"":"s"} in ${inHouse.length} booking${inHouse.length===1?"":"s"}${YOGA_TEACHERS ? ` + ${YOGA_TEACHERS} yoga teacher${YOGA_TEACHERS===1?"":"s"}` : ""}</span></div>
+    <div class="kpi"><span class="label">Guests in house tonight</span><span class="val">${guests + YOGA_TEACHERS}</span><span class="sub">${guests} guest${guests===1?"":"s"} in ${inHouse.length} booking${inHouse.length===1?"":"s"}${YOGA_TEACHERS ? ` + ${YOGA_TEACHERS} yoga teacher${YOGA_TEACHERS===1?"":"s"}` : ""}</span>${ytHtml()}</div>
     <div class="kpi"><span class="label">Rooms & beds taken</span><span class="val">${taken}<small> / ${GUEST_UNITS.length}</small></span><div class="meter"><i style="width:${taken/GUEST_UNITS.length*100}%"></i></div></div>
     <div class="kpi"><span class="label">Arriving today</span><span class="val">${arrive.length}</span><span class="sub">${pickups.length ? pickups.length+" pick-up"+(pickups.length>1?"s":"")+" · " : ""}${arriveTm.length} tomorrow</span></div>
     <div class="kpi"><span class="label">Leaving today</span><span class="val">${depart.length}</span><span class="sub">${depart.map(r=>esc(r.guest)).join(", ") || "No check-outs"}</span></div>
@@ -1016,8 +1023,36 @@ const ACTS = [["SIB","Sauna & Ice Bath"],["S","Surfing"],["Y","Yoga"],["M","Mass
 const SAME_FOR_EACH = { "0226": {S:2, VA:1, Y:3, SIB:1, L:1} };   // Andreas and Julia
 // stays left out of the Activities table and the Log screen (booking # or name, then the first night)
 const HIDE_FROM_ACTIVITIES = ["James|2026-11-29"];   // James, Bamboo House, 29 Nov – 20 Dec (also not counted as a guest)
-// added to "Guests in house tonight"
-const YOGA_TEACHERS = 2;
+// added to "Guests in house tonight"; set with the − / + buttons on that tile and kept in the sheet's "Settings" tab
+let YOGA_TEACHERS = 2, ytSaving = 0, ytTimer = null, ytMsg = "";
+const YT_MAX = 20;
+function ytHtml(){
+  return `<div class="yt"><span>Yoga teachers${ytMsg ? ` <span class="st">· ${esc(ytMsg)}</span>` : ""}</span><div class="yt-pm">`
+    + `<button type="button" data-yt="-1" aria-label="One less yoga teacher" ${YOGA_TEACHERS <= 0 ? "disabled" : ""}>−</button>`
+    + `<b aria-live="polite">${YOGA_TEACHERS}</b>`
+    + `<button type="button" data-yt="1" aria-label="One more yoga teacher" ${YOGA_TEACHERS >= YT_MAX ? "disabled" : ""}>+</button></div></div>`;
+}
+function setYogaTeachers(n){
+  YOGA_TEACHERS = Math.max(0, Math.min(YT_MAX, n)); ytMsg = "Saving…"; ytSaving++; renderKpis();
+  clearTimeout(ytTimer);
+  ytTimer = setTimeout(async () => {      // a burst of taps is saved once, as the final number
+    const value = YOGA_TEACHERS;
+    try {
+      if (typeof SCRIPT_URL === "undefined" || !SCRIPT_URL) throw new Error("no server");
+      const r = await fetch(SCRIPT_URL, {method: "POST", headers: {"Content-Type": "text/plain;charset=utf-8"}, body: JSON.stringify({type: "settings", key: "yogaTeachers", value, by: STAFF})});
+      const j = await r.json();
+      if (!j || !j.ok) throw new Error((j && j.error) || "not saved");
+      ytMsg = ""; if (value === YOGA_TEACHERS) loadSettings(j.settings, true);
+    } catch (e) { ytMsg = "Not saved, tap again"; }
+    ytSaving = 0; renderKpis();
+  }, 700);
+}
+function loadSettings(st, force){
+  if (!st || (ytSaving && !force)) return;   // don't undo a change that is still being saved
+  const n = Number(st.yogaTeachers);
+  if (st.yogaTeachers !== undefined && st.yogaTeachers !== "" && Number.isFinite(n)) YOGA_TEACHERS = Math.max(0, Math.min(YT_MAX, Math.round(n)));
+}
+$("kpis").addEventListener("click", e => { const b = e.target.closest("[data-yt]"); if (b && !b.disabled) setYogaTeachers(YOGA_TEACHERS + Number(b.dataset.yt)); });
 let ACT = {}, ACT_LOCAL = {}, actShared = false, actError = "";
 try { ACT_LOCAL = JSON.parse(localStorage.getItem("rb-act") || "{}") || {}; } catch {}
 const saveLocal = () => { try { localStorage.setItem("rb-act", JSON.stringify(ACT_LOCAL)); } catch {} };
@@ -1470,6 +1505,7 @@ function apply(res, storedAt){
   DATA = rows; lastGood = storedAt || Date.now();
   if (res && Array.isArray(res.activities)) loadActivities(res.activities);
   if (res && Array.isArray(res.sync)){ SYNC = res.sync; renderSync(); }
+  if (res && res.settings) loadSettings(res.settings);
   notice(""); renderAll();
   if (selected) openDrawer(selected);
   setSync("live", `Live from Google Sheets · ${hhmm(lastGood)}`, {label:"Refresh", fn: () => refresh()});

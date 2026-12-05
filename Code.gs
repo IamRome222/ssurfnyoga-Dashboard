@@ -11,7 +11,7 @@ function doGet(e) {
     const ss = SpreadsheetApp.openById(SHEET_ID);
     if (e && e.parameter && e.parameter.wa) return json({ whatsapp: whatsappFor_(ss, String(e.parameter.wa)) });
     // the booking map only changes when the hourly copy runs, so it is kept for 5 minutes; activities are always read fresh
-    return json({ sheets: sheetsCached_(ss), activities: readActivities_(ss), sync: readSync_(ss), generatedAt: new Date().toISOString() });
+    return json({ sheets: sheetsCached_(ss), activities: readActivities_(ss), sync: readSync_(ss), settings: readSettings_(ss), generatedAt: new Date().toISOString() });
   } catch (e) {
     return json({ error: String(e) });
   }
@@ -146,12 +146,45 @@ function requestSync_(ss, by) {
   return json({ ok: true, already: !!open, sync: readSync_(ss) });
 }
 
+/* ---------- Board settings ----------
+ * A "Settings" tab: Setting | Value | Updated | Updated by. For now only "yogaTeachers", the number added to
+ * "Guests in house tonight" (− / + on that tile). The board POSTs {type: "settings", key, value, by}.
+ */
+const SET_TAB = "Settings";
+const SET_HEAD = ["Setting", "Value", "Updated", "Updated by"];
+const SET_ALLOWED = { yogaTeachers: { min: 0, max: 20, fallback: 2 } };
+
+function readSettings_(ss) {
+  const out = {};
+  for (const k in SET_ALLOWED) out[k] = SET_ALLOWED[k].fallback;
+  const sh = ss.getSheetByName(SET_TAB);
+  if (!sh || sh.getLastRow() < 2) return out;
+  for (const r of sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues()) {
+    const k = String(r[0] || "").trim(), d = SET_ALLOWED[k], n = Number(r[1]);
+    if (d && r[1] !== "" && isFinite(n)) out[k] = Math.max(d.min, Math.min(d.max, Math.round(n)));
+  }
+  return out;
+}
+function saveSetting_(ss, b) {
+  const k = String(b.key || ""), d = SET_ALLOWED[k], n = Number(b.value);
+  if (!d || !isFinite(n)) return json({ error: "bad setting" });
+  const value = Math.max(d.min, Math.min(d.max, Math.round(n)));
+  let sh = ss.getSheetByName(SET_TAB);
+  if (!sh) { sh = ss.insertSheet(SET_TAB); sh.getRange(1, 1, 1, SET_HEAD.length).setValues([SET_HEAD]); sh.setFrozenRows(1); }
+  const n0 = Math.max(0, sh.getLastRow() - 1);
+  const keys = n0 ? sh.getRange(2, 1, n0, 1).getValues().map(r => String(r[0]).trim()) : [];
+  const i = keys.indexOf(k), row = [k, value, new Date(), String(b.by || "").slice(0, 60)];
+  if (i >= 0) sh.getRange(i + 2, 1, 1, row.length).setValues([row]); else sh.appendRow(row);
+  return json({ ok: true, settings: readSettings_(ss) });
+}
+
 function doPost(e) {
   const lock = LockService.getScriptLock();
   try {
     lock.waitLock(10000);
     const b = JSON.parse((e && e.postData && e.postData.contents) || "{}");
     if (b.type === "sync") return requestSync_(SpreadsheetApp.openById(SHEET_ID), String(b.by || "").slice(0, 60));
+    if (b.type === "settings") return saveSetting_(SpreadsheetApp.openById(SHEET_ID), b);
     const key = String(b.key || "").slice(0, 120), code = String(b.code || "");
     const id = String(b.id || "").slice(0, 120), by = String(b.by || "").slice(0, 60);
     if (!key || !ACT_CODES[code]) return json({ error: "bad request" });
