@@ -244,6 +244,20 @@ table.act td.g .rm{font-family:var(--mono);font-size:11.5px;background:var(--pap
 .itemwrap .item{flex:1 1 auto;width:auto;margin-right:0;min-width:0}
 .wa{flex:none;display:inline-flex;align-items:center;min-height:32px;padding:0 10px;border-radius:999px;background:#1f9d55;color:#fff;font-size:12.5px;font-weight:600;text-decoration:none}
 .wa:hover{filter:brightness(1.08)}
+/* messages for tomorrow's arrivals */
+.am-list{padding:12px 16px 16px;display:grid;gap:12px}
+.am{border:1px solid var(--line);border-radius:12px;padding:12px;display:grid;gap:8px;min-width:0}
+.am.done{background:var(--paper)}
+.am-h{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
+.am-h b{font-size:15px}
+.am-st{font-size:12.5px;color:var(--muted)}
+.am.done .am-st{color:#1f7a45;font-weight:600}
+.am-txt{margin:0;white-space:pre-wrap;word-break:break-word;font-family:var(--body);font-size:13px;line-height:1.45;background:var(--paper);border-radius:8px;padding:10px 12px}
+.am details summary{cursor:pointer;color:var(--accent);font-size:13px;font-weight:600}
+.am details[open] summary{margin-bottom:6px}
+.am-b{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.am-b .wa{min-height:36px;padding:0 14px;font-size:13.5px}
+.am-warn{font-size:12.5px;color:var(--warn)}
 /* ---------- Sync Bookinglayer: a request the hourly Claude task picks up ---------- */
 .blstat{font-size:12.5px;color:var(--muted);max-width:75ch;margin:0}
 .blstat b{color:var(--ink);font-weight:600}
@@ -359,6 +373,10 @@ body.logmode .wrap{display:none}
     </section>
 
     <aside class="side">
+      <section class="panel" id="amPanel" aria-labelledby="amTitle" hidden>
+        <div class="panel-head"><h2 id="amTitle">Messages for tomorrow</h2><span class="am-st" id="amSub"></span></div>
+        <div class="am-list" id="amList"></div>
+      </section>
       <section class="panel" aria-labelledby="agTitle">
         <div class="panel-head"><h2 id="agTitle">Next 7 days</h2></div>
         <div class="agenda" id="agenda"></div>
@@ -913,6 +931,80 @@ function renderAgenda(){
   $("tbc").innerHTML = `<div class="aday">` + (tbc.length ? tbc.map(r=>`<button class="item" data-id="${esc(r.id)}"><span class="ic">◌</span><span class="who">${esc(r.guest)}</span><span class="rm">${esc(r.rooms.length>3?r.rooms.length+" rooms":r.rooms.join("/"))}</span><span class="meta">${fmt(r.start)} – ${fmt(r.checkout)} · ${r.end-r.start+1} night${r.end>r.start?"s":""}${r.bk?" · #"+esc(r.bk):""}</span></button>`).join("") : `<div class="empty">${DATA.length ? "Everything upcoming is confirmed." : "No bookings loaded yet."}</div>`) + `</div>`;
 }
 
+/* ---------- messages for tomorrow's arrivals ----------
+   One WhatsApp message per booking arriving tomorrow, chosen from its pick-up in the sheet:
+   airport pick-up with a time, GL pick-up with a time, a pick-up with no time yet, or no transfer.
+   "Approve & open WhatsApp" opens the chat with the text ready; Rome reviews it there and taps Send.
+   Each open is written to the sheet's "Arrival messages" tab, so everyone sees which ones are done. */
+const AM_HELLO = "We're looking forward to welcoming you to Surf and Yoga Retreats Siargao! ☀️🥥";
+const AM_HELP = "If you need any help, just message me.";
+const AM_SIGN = "- Rome from Surf & Yoga Retreats Siargao";
+const AM_KIND = { airport: "Airport pick-up", gl: "GL pick-up", notime: "Pick-up, no time yet", none: "No transfer" };
+let AM_SENT = {};          // booking # -> {kind, at, by, status}
+const niceTime = t => { const m = String(t || "").match(/(\d{1,2})(?:[.:](\d{2}))?\s*(am|pm)?/i); return m ? m[1] + (m[2] ? ":" + m[2] : "") + (m[3] ? " " + m[3].toUpperCase() : "") : String(t || ""); };
+function arrivalMsg(r){
+  const pick = trList(r).find(x => /pick/i.test(x.t)), name = r.guest;
+  const gl = !!pick && /GL/.test(pick.t), time = pick && pick.time ? niceTime(pick.time) : "";
+  if (!pick) return { kind: "none", time: "", text: [`Hi ${name},`, AM_HELLO,
+    "Could you let us know what time you'll arrive tomorrow? That way your check-in will be quick and easy. 😊",
+    "If you'd like a transfer to our place, we can arrange it for you:\n🚐 From Siargao Airport – €25\n🚐 From General Luna – €35",
+    "Just send us your flight details, or your pickup location and time.", AM_HELP, AM_SIGN].join("\n\n") };
+  if (!time) return { kind: "notime", gl, time: "", text: [`Hi ${name},`, AM_HELLO,
+    `Could you let us know your arrival time so we can arrange your ${gl ? "GL" : "airport"} pick-up tomorrow? 😊`, AM_HELP, AM_SIGN].join("\n\n") };
+  if (gl) return { kind: "gl", time, text: [`Hi ${name},`, AM_HELLO,
+    `For your GL pick-up tomorrow, look for a grey minivan with plate number NLA 3898.\nYour driver is Aljune, and he'll be at General Luna at ${time}.`,
+    "Please let me know where to pick you up.", "So that I can relay it to the driver. Thanks", AM_HELP, AM_SIGN].join("\n\n") };
+  return { kind: "airport", time, text: [`Hi ${name},`, AM_HELLO,
+    `For your airport pick-up tomorrow, look for a grey minivan with plate number NLA 3898\nYour driver is Aljune, and he'll be at the airport at ${time}.`, AM_HELP, AM_SIGN].join("\n\n") };
+}
+const amArrivals = () => { const seen = new Set();
+  return DATA.filter(r => active(r) && isGuest(r) && !r.prevSeg && r.bk && r.start === TODAY + 1)   // only real bookings (with a booking #)
+    .filter(r => { const k = r.bk; if (seen.has(k)) return false; seen.add(k); return true; }); };
+function renderArrivalMsgs(){
+  const list = amArrivals(), panel = $("amPanel");
+  panel.hidden = !list.length;
+  if (!list.length) return;
+  const done = list.filter(r => r.bk && AM_SENT[r.bk] && AM_SENT[r.bk].status === "Opened").length;
+  $("amSub").textContent = `${fmt(TODAY + 1, {wd: true})} · ${done} of ${list.length} done`;
+  $("amList").innerHTML = list.map(r => {
+    const m = arrivalMsg(r), st = r.bk && AM_SENT[r.bk], isDone = st && st.status === "Opened";
+    const digits = r.bk ? (WA[r.bk] || "") : "", hasWa = /^\d{7,}$/.test(digits);
+    const label = AM_KIND[m.kind] + (m.time ? " · " + m.time : "");
+    const status = isDone ? `Opened in WhatsApp ${esc(shortTime(st.at))}${st.by ? " · " + esc(st.by) : ""}` : "Waiting for your approval";
+    const txt = `<pre class="am-txt">${esc(m.text)}</pre>`;
+    return `<div class="am ${isDone ? "done" : ""}" data-bk="${esc(r.bk || "")}">
+      <div class="am-h"><b>${esc(r.guest)}</b><span class="tag">${esc(label)}</span>${r.bk ? `<span class="tag">#${esc(r.bk)}</span>` : ""}<span class="am-st">${status}</span></div>
+      ${isDone ? `<details><summary>Show message</summary>${txt}</details>` : txt}
+      <div class="am-b">${hasWa
+        ? `<a class="wa" href="https://wa.me/${digits}?text=${encodeURIComponent(m.text)}" target="_blank" rel="noopener" data-amopen="${esc(r.bk)}" data-amkind="${m.kind}" data-amguest="${esc(r.guest)}">${isDone ? "Open WhatsApp again" : "Approve &amp; open WhatsApp"}</a>`
+        : `<span class="am-warn">${WA_LOADED ? "No WhatsApp number for this booking yet" : "Loading WhatsApp number…"}</span>`}
+        <button type="button" class="linkbtn" data-amcopy>Copy text</button>
+        ${isDone ? `<button type="button" class="linkbtn" data-amundo="${esc(r.bk)}">Mark as not sent</button>` : ""}</div></div>`;
+  }).join("");
+}
+function loadArrivalMsgs(rows){
+  if (!Array.isArray(rows)) return;
+  const m = {}; for (const x of rows) if (x && x.bk) m[x.bk] = x;   // oldest first, so the latest wins
+  AM_SENT = m;
+}
+async function saveArrivalMsg(bk, kind, guest, status){
+  AM_SENT[bk] = {bk, kind, at: new Date().toISOString(), by: STAFF, status}; renderArrivalMsgs();
+  try {
+    const r = await fetch(SCRIPT_URL, {method: "POST", headers: {"Content-Type": "text/plain;charset=utf-8"}, body: JSON.stringify({type: "arrivalmsg", bk, kind, guest, status, by: STAFF})});
+    const j = await r.json(); if (j && j.ok) { loadArrivalMsgs(j.arrivalMsgs); renderArrivalMsgs(); }
+  } catch (e) {}
+}
+$("amList").addEventListener("click", e => {
+  const open = e.target.closest("[data-amopen]");
+  if (open){ saveArrivalMsg(open.dataset.amopen, open.dataset.amkind, open.dataset.amguest, "Opened"); return; }   // the link itself opens WhatsApp
+  const undo = e.target.closest("[data-amundo]");
+  if (undo){ const s = AM_SENT[undo.dataset.amundo] || {}; saveArrivalMsg(undo.dataset.amundo, s.kind || "", "", "Not sent"); return; }
+  const cp = e.target.closest("[data-amcopy]");
+  if (cp){ const t = cp.closest(".am").querySelector(".am-txt").textContent;
+    const ok = () => { cp.textContent = "Copied"; setTimeout(() => cp.textContent = "Copy text", 1500); };
+    try { navigator.clipboard.writeText(t).then(ok, () => {}); } catch (x) {} }
+});
+
 /* ---------- prices: PRICE LIST tab (as of Nov 2025), 30% off column ---------- */
 const DISCOUNT = 0.30;
 const PRICE = {            // list price in EUR, before the 30% discount
@@ -1394,7 +1486,7 @@ function closeDrawer(){
 
 let jumpedToAct = false;
 function jumpToActivities(){ const el = document.getElementById("activities"); if (el) el.scrollIntoView({behavior: "smooth", block: "start"}); }
-function renderAll(){ renderKpis(); renderBoard(); renderLegend(); renderAgenda(); renderExtras(); renderActivities(); renderLog();
+function renderAll(){ renderKpis(); renderBoard(); renderLegend(); renderAgenda(); renderArrivalMsgs(); renderExtras(); renderActivities(); renderLog();
   if (!jumpedToAct && location.hash === "#activities" && DATA.length){ jumpedToAct = true; setTimeout(jumpToActivities, 50); }
   $("foot").textContent = DATA.length ? `${DATA.length} stays read from the booking map. Edit bookings in the sheet; this board follows it.` : ""; }
 
@@ -1433,17 +1525,18 @@ setSync("", "Connecting to the sheet…");
 
 /* ---------- WhatsApp numbers for guests arriving in the next 7 days ----------
    Asked from the Apps Script (?wa=0242,0250), which answers only for bookings that really arrive within 7 days. */
-let WA = {}, waAsked = "";
+let WA = {}, waAsked = "", WA_LOADED = false;
 async function loadWhatsApp(){
   if (typeof SCRIPT_URL === "undefined" || !SCRIPT_URL) return;
   const bks = [...new Set(DATA.filter(r => active(r) && isGuest(r) && !r.prevSeg && r.bk && r.start >= TODAY && r.start < TODAY + 7).map(r => r.bk))].sort();
   const ask = bks.join(",");
-  if (!ask || ask === waAsked) return;
+  if (!ask){ WA_LOADED = true; renderArrivalMsgs(); return; }
+  if (ask === waAsked) return;
   waAsked = ask;
   try {
     const r = await fetch(SCRIPT_URL + (SCRIPT_URL.includes("?") ? "&" : "?") + "wa=" + encodeURIComponent(ask) + "&t=" + Date.now(), {cache: "no-store"});
     const j = await r.json();
-    if (j && j.whatsapp && typeof j.whatsapp === "object"){ WA = j.whatsapp; renderAgenda(); }
+    if (j && j.whatsapp && typeof j.whatsapp === "object"){ WA = j.whatsapp; WA_LOADED = true; renderAgenda(); renderArrivalMsgs(); }
   } catch { waAsked = ""; }
 }
 
@@ -1506,6 +1599,7 @@ function apply(res, storedAt){
   if (res && Array.isArray(res.activities)) loadActivities(res.activities);
   if (res && Array.isArray(res.sync)){ SYNC = res.sync; renderSync(); }
   if (res && res.settings) loadSettings(res.settings);
+  if (res && Array.isArray(res.arrivalMsgs)) loadArrivalMsgs(res.arrivalMsgs);
   notice(""); renderAll();
   if (selected) openDrawer(selected);
   setSync("live", `Live from Google Sheets · ${hhmm(lastGood)}`, {label:"Refresh", fn: () => refresh()});

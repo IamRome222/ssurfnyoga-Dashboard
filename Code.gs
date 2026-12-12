@@ -11,7 +11,7 @@ function doGet(e) {
     const ss = SpreadsheetApp.openById(SHEET_ID);
     if (e && e.parameter && e.parameter.wa) return json({ whatsapp: whatsappFor_(ss, String(e.parameter.wa)) });
     // the booking map only changes when the hourly copy runs, so it is kept for 5 minutes; activities are always read fresh
-    return json({ sheets: sheetsCached_(ss), activities: readActivities_(ss), sync: readSync_(ss), settings: readSettings_(ss), generatedAt: new Date().toISOString() });
+    return json({ sheets: sheetsCached_(ss), activities: readActivities_(ss), sync: readSync_(ss), settings: readSettings_(ss), arrivalMsgs: readArrivalMsgs_(ss), generatedAt: new Date().toISOString() });
   } catch (e) {
     return json({ error: String(e) });
   }
@@ -178,6 +178,33 @@ function saveSetting_(ss, b) {
   return json({ ok: true, settings: readSettings_(ss) });
 }
 
+/* ---------- Messages for tomorrow's arrivals ----------
+ * The board writes a row each time a pre-arrival WhatsApp message is opened ("Opened") or marked "Not sent":
+ * When | Booking | Guest | Message | By | Status. The board shows the latest row per booking.
+ */
+const AM_TAB = "Arrival messages";
+const AM_HEAD = ["When", "Booking", "Guest", "Message", "By", "Status"];
+const AM_KINDS = { airport: "Airport pick-up", gl: "GL pick-up", notime: "Pick-up, no time yet", none: "No transfer" };
+
+function readArrivalMsgs_(ss) {
+  const sh = ss.getSheetByName(AM_TAB);
+  if (!sh || sh.getLastRow() < 2) return [];
+  const n = Math.min(300, sh.getLastRow() - 1), inv = {};
+  for (const k in AM_KINDS) inv[AM_KINDS[k]] = k;
+  return sh.getRange(sh.getLastRow() - n + 1, 1, n, AM_HEAD.length).getValues().map(r => ({
+    at: r[0] instanceof Date ? r[0].toISOString() : String(r[0] || ""), bk: String(r[1] || ""),
+    kind: inv[String(r[3])] || String(r[3] || ""), by: String(r[4] || ""), status: String(r[5] || "")
+  })).filter(x => x.bk);
+}
+function saveArrivalMsg_(ss, b) {
+  const bk = String(b.bk || "").trim(), status = b.status === "Not sent" ? "Not sent" : "Opened";
+  if (!/^\d{3,5}$/.test(bk)) return json({ error: "bad booking" });
+  let sh = ss.getSheetByName(AM_TAB);
+  if (!sh) { sh = ss.insertSheet(AM_TAB); sh.getRange(1, 1, 1, AM_HEAD.length).setValues([AM_HEAD]); sh.setFrozenRows(1); }
+  sh.appendRow([new Date(), "'" + bk, String(b.guest || "").slice(0, 80), AM_KINDS[b.kind] || "", String(b.by || "").slice(0, 60), status]);
+  return json({ ok: true, arrivalMsgs: readArrivalMsgs_(ss) });
+}
+
 function doPost(e) {
   const lock = LockService.getScriptLock();
   try {
@@ -185,6 +212,7 @@ function doPost(e) {
     const b = JSON.parse((e && e.postData && e.postData.contents) || "{}");
     if (b.type === "sync") return requestSync_(SpreadsheetApp.openById(SHEET_ID), String(b.by || "").slice(0, 60));
     if (b.type === "settings") return saveSetting_(SpreadsheetApp.openById(SHEET_ID), b);
+    if (b.type === "arrivalmsg") return saveArrivalMsg_(SpreadsheetApp.openById(SHEET_ID), b);
     const key = String(b.key || "").slice(0, 120), code = String(b.code || "");
     const id = String(b.id || "").slice(0, 120), by = String(b.by || "").slice(0, 60);
     if (!key || !ACT_CODES[code]) return json({ error: "bad request" });
