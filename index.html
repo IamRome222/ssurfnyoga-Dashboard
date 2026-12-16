@@ -258,6 +258,11 @@ table.act td.g .rm{font-family:var(--mono);font-size:11.5px;background:var(--pap
 .am-b{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
 .am-b .wa{min-height:36px;padding:0 14px;font-size:13.5px}
 .am-warn{font-size:12.5px;color:var(--warn)}
+/* balance due & add-ons */
+.bal-due{font-family:var(--mono);font-weight:700;color:var(--warn);white-space:nowrap}
+.tag.paid{color:#1f7a45;border-color:#1f7a4555}
+.tag.nb{background:var(--warn);border-color:transparent;color:#fff}
+.bal-foot{padding:0 16px 14px;font-size:12px;color:var(--muted)}
 /* ---------- Sync Bookinglayer: a request the hourly Claude task picks up ---------- */
 .blstat{font-size:12.5px;color:var(--muted);max-width:75ch;margin:0}
 .blstat b{color:var(--ink);font-weight:600}
@@ -376,6 +381,11 @@ body.logmode .wrap{display:none}
       <section class="panel" id="amPanel" aria-labelledby="amTitle" hidden>
         <div class="panel-head"><h2 id="amTitle">Messages for tomorrow</h2><span class="am-st" id="amSub"></span></div>
         <div class="am-list" id="amList"></div>
+      </section>
+      <section class="panel" aria-labelledby="balTitle">
+        <div class="panel-head"><h2 id="balTitle">Balance due &amp; add-ons</h2><span class="am-st" id="balSub"></span></div>
+        <div class="agenda" id="balList"></div>
+        <div class="bal-foot" id="balFoot"></div>
       </section>
       <section class="panel" aria-labelledby="agTitle">
         <div class="panel-head"><h2 id="agTitle">Next 7 days</h2></div>
@@ -908,7 +918,8 @@ function itemHtml(r, kind){
     const tr = trList(r).filter(x=>/drop/i.test(x.t)).map(x => x.t + (x.time ? " " + x.time : ""));
     meta = [tr.join(", "), r.extras].filter(Boolean).join(" · ") || "Check-out";
   } else meta = "Room move";
-  const btn = `<button class="item" data-id="${esc(r.id)}">${ic}<span class="who">${esc(r.guest)}${r.pax>1?` <span class="tag">${r.pax} pax</span>`:""}</span><span class="rm">${esc(rooms)}</span><span class="meta">${esc(meta)}</span></button>`;
+  const due = kind==="out" ? dueOf(r.bk) : null;
+  const btn = `<button class="item" data-id="${esc(r.id)}">${ic}<span class="who">${esc(r.guest)}${r.pax>1?` <span class="tag">${r.pax} pax</span>`:""}${due !== null && due >= 1 ? ` <span class="bal-due">${eur(due)} due</span>` : ""}</span><span class="rm">${esc(rooms)}</span><span class="meta">${esc(meta)}</span></button>`;
   // arriving guests: a WhatsApp button straight to the booker's chat; the number itself is not shown
   const digits = kind==="in" && r.bk ? (WA[r.bk] || "") : "";
   return /^\d{7,}$/.test(digits) ? `<div class="itemwrap">${btn}<a class="wa" href="https://wa.me/${digits}" target="_blank" rel="noopener" aria-label="WhatsApp ${esc(r.guest)}">WhatsApp</a></div>` : btn;
@@ -929,6 +940,50 @@ function renderAgenda(){
   $("agenda").innerHTML = h;
   const tbc = DATA.filter(r=>r.status==="Not yet confirmed" && r.end>=TODAY);
   $("tbc").innerHTML = `<div class="aday">` + (tbc.length ? tbc.map(r=>`<button class="item" data-id="${esc(r.id)}"><span class="ic">◌</span><span class="who">${esc(r.guest)}</span><span class="rm">${esc(r.rooms.length>3?r.rooms.length+" rooms":r.rooms.join("/"))}</span><span class="meta">${fmt(r.start)} – ${fmt(r.checkout)} · ${r.end-r.start+1} night${r.end>r.start?"s":""}${r.bk?" · #"+esc(r.bk):""}</span></button>`).join("") : `<div class="empty">${DATA.length ? "Everything upcoming is confirmed." : "No bookings loaded yet."}</div>`) + `</div>`;
+}
+
+/* ---------- balance due & add-ons ----------
+   Due and the items already on the booking come from Bookinglayer (the sheet's "Balances" tab, filled every night);
+   add-ons come from Activities (THE ACTIVITIES RULE). "Not in Bookinglayer yet" = sessions done (Activities) beyond
+   what the booking has in Bookinglayer, so they still have to be added before the guest pays. */
+let BAL = {};             // booking # -> {booker, status, total, due, items: {S:3,...}, checked}
+const BL_CODES = ["S", "Y", "SIB", "M", "L"];
+const svcLabel = k => (SVC.find(([c]) => c === k) || [k, k])[1];
+const dueOf = bk => { const b = bk && BAL[bk]; return b && Number.isFinite(b.due) ? b.due : null; };
+function notInBL(r){       // {code: n} done in Activities but not on the Bookinglayer booking
+  const b = r.bk && BAL[r.bk]; if (!b || !b.items) return {};
+  const rows = stayRows(stayChain(r)); if (!rows.some(p => hasCounts(p.key))) return {};
+  const o = {};
+  for (const c of BL_CODES){ const done = rows.reduce((a, p) => a + doneOf(p.key, c), 0), x = done - (b.items[c] || 0); if (x > 0) o[c] = x; }
+  return o;
+}
+function balStays(){
+  const seen = new Set(), out = [];
+  for (const r of DATA){
+    if (!active(r) || !isGuest(r) || !r.bk || r.prevSeg) continue;
+    const segs = stayChain(r), l = segs[segs.length - 1];
+    if (!(r.start <= TODAY + 7 && l.checkout >= TODAY) || seen.has(r.bk)) continue;
+    seen.add(r.bk);
+    const due = dueOf(r.bk), ex = extrasOf(r), miss = notInBL(r);
+    const hasEx = Object.values(ex).some(n => n > 0), hasMiss = Object.keys(miss).length > 0;
+    if ((due !== null && due >= 1) || hasEx || hasMiss) out.push({r, l, due, ex, miss, inHouse: r.start <= TODAY});
+  }
+  return out.sort((a, b) => (b.inHouse - a.inHouse) || a.l.checkout - b.l.checkout || a.r.start - b.r.start);
+}
+function renderBalances(){
+  const list = balStays(), total = list.reduce((a, x) => a + (x.due !== null && x.due >= 1 ? x.due : 0), 0);
+  $("balSub").textContent = total ? `${eur(Math.round(total * 100) / 100)} still due` : "";
+  $("balList").innerHTML = `<div class="aday">` + (list.length ? list.map(({r, l, due, ex, miss, inHouse}) => {
+    const when = inHouse ? (l.checkout === TODAY ? "Leaves today" : `In house · leaves ${fmt(l.checkout, {wd: true})}`) : `Arrives ${fmt(r.start, {wd: true})}`;
+    const money = due === null ? `<span class="tag">Due not checked yet</span>` : due >= 1 ? `<span class="bal-due">${eur(due)} due</span>` : `<span class="tag paid">Paid</span>`;
+    const tags = [
+      ...SVC.filter(([k]) => ex[k]).map(([k, lbl]) => `<span class="tag x">${lbl} +${ex[k]}</span>`),
+      ...(Object.keys(miss).length ? [`<span class="tag nb">Not in Bookinglayer yet: ${Object.entries(miss).map(([k, n]) => esc(svcLabel(k)) + " ×" + n).join(", ")}</span>`] : [])
+    ].join("");
+    return `<button class="item" data-id="${esc(r.id)}"><span class="ic" style="color:var(--warn)">€</span><span class="who">${esc(r.guest)} ${money}</span><span class="rm">${esc(l.rooms.join("/"))}</span><span class="meta">${when}${tags ? "<br>" + tags : ""}</span></button>`;
+  }).join("") : `<div class="empty">Nobody in house or arriving this week owes anything or has add-ons.</div>`) + `</div>`;
+  const checked = Object.values(BAL).map(b => b.checked).filter(Boolean).sort().pop();
+  $("balFoot").textContent = checked ? `Due amounts from Bookinglayer, last checked ${checked}. Add-ons from Activities.` : "Due amounts come from Bookinglayer every night at 9pm.";
 }
 
 /* ---------- messages for tomorrow's arrivals ----------
@@ -1508,7 +1563,7 @@ function closeDrawer(){
 
 let jumpedToAct = false;
 function jumpToActivities(){ const el = document.getElementById("activities"); if (el) el.scrollIntoView({behavior: "smooth", block: "start"}); }
-function renderAll(){ renderKpis(); renderBoard(); renderLegend(); renderAgenda(); renderArrivalMsgs(); renderExtras(); renderActivities(); renderLog();
+function renderAll(){ renderKpis(); renderBoard(); renderLegend(); renderAgenda(); renderArrivalMsgs(); renderBalances(); renderExtras(); renderActivities(); renderLog();
   if (!jumpedToAct && location.hash === "#activities" && DATA.length){ jumpedToAct = true; setTimeout(jumpToActivities, 50); }
   $("foot").textContent = DATA.length ? `${DATA.length} stays read from the booking map. Edit bookings in the sheet; this board follows it.` : ""; }
 
@@ -1623,6 +1678,7 @@ function apply(res, storedAt){
   if (res && res.settings) loadSettings(res.settings);
   if (res && Array.isArray(res.arrivalMsgs)) loadArrivalMsgs(res.arrivalMsgs);
   if (res && res.arrivalInfo && typeof res.arrivalInfo === "object") AI = res.arrivalInfo;
+  if (res && res.balances && typeof res.balances === "object") BAL = res.balances;
   notice(""); renderAll();
   if (selected) openDrawer(selected);
   setSync("live", `Live from Google Sheets · ${hhmm(lastGood)}`, {label:"Refresh", fn: () => refresh()});

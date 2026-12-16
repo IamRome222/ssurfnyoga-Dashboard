@@ -11,7 +11,7 @@ function doGet(e) {
     const ss = SpreadsheetApp.openById(SHEET_ID);
     if (e && e.parameter && e.parameter.wa) return json({ whatsapp: whatsappFor_(ss, String(e.parameter.wa)) });
     // the booking map only changes when the hourly copy runs, so it is kept for 5 minutes; activities are always read fresh
-    return json({ sheets: sheetsCached_(ss), activities: readActivities_(ss), sync: readSync_(ss), settings: readSettings_(ss), arrivalMsgs: readArrivalMsgs_(ss), arrivalInfo: readArrivalInfo_(ss), generatedAt: new Date().toISOString() });
+    return json({ sheets: sheetsCached_(ss), activities: readActivities_(ss), sync: readSync_(ss), settings: readSettings_(ss), arrivalMsgs: readArrivalMsgs_(ss), arrivalInfo: readArrivalInfo_(ss), balances: readBalances_(ss), generatedAt: new Date().toISOString() });
   } catch (e) {
     return json({ error: String(e) });
   }
@@ -217,6 +217,24 @@ function readArrivalInfo_(ss) {
     const raw = String(r[0] || "").trim().replace(/^\d{4}-/, "");
     if (!/^\d+$/.test(raw)) continue;
     out[raw.padStart(4, "0")] = { date: r[1], pick: r[3], flight: r[4], time: r[5], comments: String(r[6] || "").slice(0, 300), checked: r[7] };   // later rows win
+  }
+  return out;
+}
+
+/* ---------- Balances from Bookinglayer ----------
+ * Filled by the nightly task: Booking # | Booker | Status | Total (EUR) | Due (EUR) | Items in Bookinglayer ("S:3; SIB:1") | Checked.
+ */
+const BAL_TAB = "Balances";
+function readBalances_(ss) {
+  const sh = ss.getSheetByName(BAL_TAB), out = {};
+  if (!sh || sh.getLastRow() < 2) return out;
+  const num = v => { const n = Number(String(v).replace(/[^\d.\-]/g, "")); return String(v).trim() === "" || !isFinite(n) ? null : n; };
+  for (const r of sh.getRange(2, 1, sh.getLastRow() - 1, 7).getDisplayValues()) {
+    const raw = String(r[0] || "").trim().replace(/^\d{4}-/, "");
+    if (!/^\d+$/.test(raw)) continue;
+    const items = {};
+    String(r[5] || "").split(/[;,]/).forEach(p => { const m = p.trim().match(/^([A-Z]{1,3})\s*[:x×]\s*(\d+)$/); if (m) items[m[1]] = (items[m[1]] || 0) + Number(m[2]); });
+    out[raw.padStart(4, "0")] = { booker: r[1], status: r[2], total: num(r[3]), due: num(r[4]), items: items, checked: r[6] };   // later rows win
   }
   return out;
 }
