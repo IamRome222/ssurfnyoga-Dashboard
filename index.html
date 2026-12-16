@@ -941,10 +941,29 @@ const AM_HELP = "If you need any help, just message me.";
 const AM_SIGN = "- Rome from Surf & Yoga Retreats Siargao";
 const AM_KIND = { airport: "Airport pick-up", gl: "GL pick-up", notime: "Pick-up, no time yet", none: "No transfer" };
 let AM_SENT = {};          // booking # -> {kind, at, by, status}
-const niceTime = t => { const m = String(t || "").match(/(\d{1,2})(?:[.:](\d{2}))?\s*(am|pm)?/i); return m ? m[1] + (m[2] ? ":" + m[2] : "") + (m[3] ? " " + m[3].toUpperCase() : "") : String(t || ""); };
+let AI = {};               // booking # -> arrival info copied from Bookinglayer ("Arrival info" tab): {pick, flight, time, comments, checked}
+// "4.00pm", "11am", "14:40" -> minutes after midnight (null if no time)
+const toMin = t => { const m = String(t || "").match(/(\d{1,2})(?:[.:](\d{2}))?\s*(am|pm)?/i); if (!m) return null;
+  let h = +m[1]; const mi = +(m[2] || 0), ap = (m[3] || "").toLowerCase();
+  if (ap === "pm" && h < 12) h += 12; if (ap === "am" && h === 12) h = 0; return h > 23 || mi > 59 ? null : h * 60 + mi; };
+const niceTime = t => { const n = toMin(t); if (n === null) return String(t || ""); const h = Math.floor(n / 60), mi = n % 60;
+  return `${h % 12 || 12}:${String(mi).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`; };
+// Pick-up for the message: Bookinglayer's arrival info first, the sheet's "Pick up - 2.40pm" note second
+function pickupFor(r){
+  const sp = trList(r).find(x => /pick/i.test(x.t)), bl = r.bk ? AI[r.bk] : null;
+  const blPick = bl && /airport|gl|general luna/i.test(bl.pick || "") ? bl.pick : "";
+  const has = !!(blPick || sp), gl = blPick ? /gl|general luna/i.test(blPick) : !!sp && /GL/.test(sp.t);
+  const blTime = bl && toMin(bl.time) !== null ? bl.time : "", shTime = sp && toMin(sp.time) !== null ? sp.time : "";
+  const time = has ? niceTime(blTime || shTime) : "";
+  let warn = "";
+  if (blTime && shTime && toMin(blTime) !== toMin(shTime)) warn = `Sheet says ${niceTime(shTime)}, Bookinglayer says ${niceTime(blTime)}. The message uses Bookinglayer's time.`;
+  else if (bl && !blPick && sp) warn = "The sheet has a pick-up, but Bookinglayer has no pick-up item. Check before sending.";
+  else if (blPick && !sp) warn = "Bookinglayer has a pick-up that isn't in the sheet yet.";
+  return { has, gl, time, flight: bl && bl.flight || "", source: blTime ? "Bookinglayer" : shTime ? "sheet" : "", warn };
+}
 function arrivalMsg(r){
-  const pick = trList(r).find(x => /pick/i.test(x.t)), name = r.guest;
-  const gl = !!pick && /GL/.test(pick.t), time = pick && pick.time ? niceTime(pick.time) : "";
+  const p = pickupFor(r), name = r.guest;
+  const pick = p.has, gl = p.gl, time = p.time;
   if (!pick) return { kind: "none", time: "", text: [`Hi ${name},`, AM_HELLO,
     "Could you let us know what time you'll arrive tomorrow? That way your check-in will be quick and easy. 😊",
     "If you'd like a transfer to our place, we can arrange it for you:\n🚐 From Siargao Airport – €25\n🚐 From General Luna – €35",
@@ -969,11 +988,14 @@ function renderArrivalMsgs(){
   $("amList").innerHTML = list.map(r => {
     const m = arrivalMsg(r), st = r.bk && AM_SENT[r.bk], isDone = st && st.status === "Opened";
     const digits = r.bk ? (WA[r.bk] || "") : "", hasWa = /^\d{7,}$/.test(digits);
-    const label = AM_KIND[m.kind] + (m.time ? " · " + m.time : "");
+    const p = pickupFor(r);
+    const label = AM_KIND[m.kind] + (m.time ? " · " + m.time : "") + (p.flight ? " · " + p.flight : "");
     const status = isDone ? `Opened in WhatsApp ${esc(shortTime(st.at))}${st.by ? " · " + esc(st.by) : ""}` : "Waiting for your approval";
     const txt = `<pre class="am-txt">${esc(m.text)}</pre>`;
     return `<div class="am ${isDone ? "done" : ""}" data-bk="${esc(r.bk || "")}">
       <div class="am-h"><b>${esc(r.guest)}</b><span class="tag">${esc(label)}</span>${r.bk ? `<span class="tag">#${esc(r.bk)}</span>` : ""}<span class="am-st">${status}</span></div>
+      ${p.source ? `<span class="am-st">Pick-up time from ${p.source === "Bookinglayer" ? "Bookinglayer arrival info" : "the sheet"}</span>` : ""}
+      ${p.warn ? `<span class="am-warn">⚠ ${esc(p.warn)}</span>` : ""}
       ${isDone ? `<details><summary>Show message</summary>${txt}</details>` : txt}
       <div class="am-b">${hasWa
         ? `<a class="wa" href="https://wa.me/${digits}?text=${encodeURIComponent(m.text)}" target="_blank" rel="noopener" data-amopen="${esc(r.bk)}" data-amkind="${m.kind}" data-amguest="${esc(r.guest)}">${isDone ? "Open WhatsApp again" : "Approve &amp; open WhatsApp"}</a>`
@@ -1600,6 +1622,7 @@ function apply(res, storedAt){
   if (res && Array.isArray(res.sync)){ SYNC = res.sync; renderSync(); }
   if (res && res.settings) loadSettings(res.settings);
   if (res && Array.isArray(res.arrivalMsgs)) loadArrivalMsgs(res.arrivalMsgs);
+  if (res && res.arrivalInfo && typeof res.arrivalInfo === "object") AI = res.arrivalInfo;
   notice(""); renderAll();
   if (selected) openDrawer(selected);
   setSync("live", `Live from Google Sheets · ${hhmm(lastGood)}`, {label:"Refresh", fn: () => refresh()});

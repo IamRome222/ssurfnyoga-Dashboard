@@ -11,7 +11,7 @@ function doGet(e) {
     const ss = SpreadsheetApp.openById(SHEET_ID);
     if (e && e.parameter && e.parameter.wa) return json({ whatsapp: whatsappFor_(ss, String(e.parameter.wa)) });
     // the booking map only changes when the hourly copy runs, so it is kept for 5 minutes; activities are always read fresh
-    return json({ sheets: sheetsCached_(ss), activities: readActivities_(ss), sync: readSync_(ss), settings: readSettings_(ss), arrivalMsgs: readArrivalMsgs_(ss), generatedAt: new Date().toISOString() });
+    return json({ sheets: sheetsCached_(ss), activities: readActivities_(ss), sync: readSync_(ss), settings: readSettings_(ss), arrivalMsgs: readArrivalMsgs_(ss), arrivalInfo: readArrivalInfo_(ss), generatedAt: new Date().toISOString() });
   } catch (e) {
     return json({ error: String(e) });
   }
@@ -203,6 +203,22 @@ function saveArrivalMsg_(ss, b) {
   if (!sh) { sh = ss.insertSheet(AM_TAB); sh.getRange(1, 1, 1, AM_HEAD.length).setValues([AM_HEAD]); sh.setFrozenRows(1); }
   sh.appendRow([new Date(), "'" + bk, String(b.guest || "").slice(0, 80), AM_KINDS[b.kind] || "", String(b.by || "").slice(0, 60), status]);
   return json({ ok: true, arrivalMsgs: readArrivalMsgs_(ss) });
+}
+
+/* ---------- Arrival info from Bookinglayer ----------
+ * Filled by the nightly task: Booking # | Arrival date | Guest | Pick-up in Bookinglayer (Airport / GL / None) |
+ * Flight | Arrival time | Transfer comments | Checked. The board's arrival messages use it before the sheet's notes.
+ */
+const AI_TAB = "Arrival info";
+function readArrivalInfo_(ss) {
+  const sh = ss.getSheetByName(AI_TAB), out = {};
+  if (!sh || sh.getLastRow() < 2) return out;
+  for (const r of sh.getRange(2, 1, sh.getLastRow() - 1, 8).getDisplayValues()) {
+    const raw = String(r[0] || "").trim().replace(/^\d{4}-/, "");
+    if (!/^\d+$/.test(raw)) continue;
+    out[raw.padStart(4, "0")] = { date: r[1], pick: r[3], flight: r[4], time: r[5], comments: String(r[6] || "").slice(0, 300), checked: r[7] };   // later rows win
+  }
+  return out;
 }
 
 function doPost(e) {
