@@ -919,7 +919,7 @@ function itemHtml(r, kind){
     meta = [tr.join(", "), r.extras].filter(Boolean).join(" · ") || "Check-out";
   } else meta = "Room move";
   const due = kind==="out" ? dueOf(r.bk) : null;
-  const btn = `<button class="item" data-id="${esc(r.id)}">${ic}<span class="who">${esc(r.guest)}${r.pax>1?` <span class="tag">${r.pax} pax</span>`:""}${due !== null && due >= 1 ? ` <span class="bal-due">${eur(due)} due</span>` : ""}</span><span class="rm">${esc(rooms)}</span><span class="meta">${esc(meta)}</span></button>`;
+  const btn = `<button class="item" data-id="${esc(r.id)}">${ic}<span class="who">${esc(r.guest)}${r.pax>1?` <span class="tag">${r.pax} pax</span>`:""}${due !== null && due >= 1 ? ` <span class="bal-due">Balance due</span>` : ""}</span><span class="rm">${esc(rooms)}</span><span class="meta">${esc(meta)}</span></button>`;
   // arriving guests: a WhatsApp button straight to the booker's chat; the number itself is not shown
   const digits = kind==="in" && r.bk ? (WA[r.bk] || "") : "";
   return /^\d{7,}$/.test(digits) ? `<div class="itemwrap">${btn}<a class="wa" href="https://wa.me/${digits}" target="_blank" rel="noopener" aria-label="WhatsApp ${esc(r.guest)}">WhatsApp</a></div>` : btn;
@@ -971,11 +971,11 @@ function balStays(){
   return out.sort((a, b) => (b.inHouse - a.inHouse) || a.l.checkout - b.l.checkout || a.r.start - b.r.start);
 }
 function renderBalances(){
-  const list = balStays(), total = list.reduce((a, x) => a + (x.due !== null && x.due >= 1 ? x.due : 0), 0);
-  $("balSub").textContent = total ? `${eur(Math.round(total * 100) / 100)} still due` : "";
+  const list = balStays(), owing = list.filter(x => x.due !== null && x.due >= 1).length;
+  $("balSub").textContent = owing ? `${owing} with a balance` : "";
   $("balList").innerHTML = `<div class="aday">` + (list.length ? list.map(({r, l, due, ex, miss, inHouse}) => {
     const when = inHouse ? (l.checkout === TODAY ? "Leaves today" : `In house · leaves ${fmt(l.checkout, {wd: true})}`) : `Arrives ${fmt(r.start, {wd: true})}`;
-    const money = due === null ? `<span class="tag">Due not checked yet</span>` : due >= 1 ? `<span class="bal-due">${eur(due)} due</span>` : `<span class="tag paid">Paid</span>`;
+    const money = due === null ? `<span class="tag">Balance not checked yet</span>` : due >= 1 ? `<span class="bal-due">Balance due</span>` : `<span class="tag paid">Paid</span>`;
     const tags = [
       ...SVC.filter(([k]) => ex[k]).map(([k, lbl]) => `<span class="tag x">${lbl} +${ex[k]}</span>`),
       ...(Object.keys(miss).length ? [`<span class="tag nb">Not in Bookinglayer yet: ${Object.entries(miss).map(([k, n]) => esc(svcLabel(k)) + " ×" + n).join(", ")}</span>`] : [])
@@ -983,7 +983,7 @@ function renderBalances(){
     return `<button class="item" data-id="${esc(r.id)}"><span class="ic" style="color:var(--warn)">€</span><span class="who">${esc(r.guest)} ${money}</span><span class="rm">${esc(l.rooms.join("/"))}</span><span class="meta">${when}${tags ? "<br>" + tags : ""}</span></button>`;
   }).join("") : `<div class="empty">Nobody in house or arriving this week owes anything or has add-ons.</div>`) + `</div>`;
   const checked = Object.values(BAL).map(b => b.checked).filter(Boolean).sort().pop();
-  $("balFoot").textContent = checked ? `Due amounts from Bookinglayer, last checked ${checked}. Add-ons from Activities.` : "Due amounts come from Bookinglayer every night at 9pm.";
+  $("balFoot").textContent = (checked ? `Balances from Bookinglayer, last checked ${checked}.` : "Balances come from Bookinglayer every night at 9pm.") + " Tap a guest to see the amount. Add-ons from Activities.";
 }
 
 /* ---------- messages for tomorrow's arrivals ----------
@@ -1541,6 +1541,13 @@ function openDrawer(id){
   }
   b += `<div class="dsec"><h4>Pick-ups & drop-offs</h4>${r.transfers.length ? trList(r).map(x=>`<span class="tag t">${esc(x.t)} · ${fmt(x.day,{wd:true})}${x.time?" · <b>"+esc(x.time)+"</b>":""}</span>`).join("") : `<span class="empty">None noted</span>`}</div>`;
   const tab = guestTab(r);
+  const bbk = stayChain(r)[0].bk || r.bk, bal = bbk && BAL[bbk];
+  if (bal && Number.isFinite(bal.due) && bal.due >= 1){
+    const miss = notInBL(stayChain(r)[0]), mt = Object.entries(miss).map(([k, n]) => esc(svcLabel(k)) + " ×" + n).join(", ");
+    b += `<div class="dsec"><h4>Balance</h4><div><span class="bal-due" style="font-size:18px">${eur(bal.due)} due</span>${Number.isFinite(bal.total) ? ` <span style="color:var(--muted)">of ${eur(bal.total)} total</span>` : ""}</div>`
+      + (mt ? `<div style="margin-top:6px"><span class="tag nb">Not in Bookinglayer yet: ${mt}</span></div><div class="foot" style="margin-top:4px">Add these in Bookinglayer before the guest pays; the amount above doesn't include them yet.</div>` : "")
+      + `<div class="foot" style="margin-top:6px">From Bookinglayer${bal.status ? " (" + esc(bal.status) + ")" : ""}, checked ${esc(bal.checked || "")}.</div></div>`;
+  }
   if (tab.lines.length) b += `<div class="dsec"><h4>Tab · additionals at 30% off</h4>${tabTable(tab)}<div class="foot" style="margin-top:6px">Prices from the PRICE LIST tab (Nov 2025) with 30% off, in euros.${chargeTransfers ? "" : " Pick-ups and drop-offs are not charged (switch in the Additionals panel)."}</div></div>`;
   if (exList) b += `<div class="dsec"><h4>Additionals</h4>${exList}<div class="foot" style="margin-top:6px">Add-on sessions (ticked or logged in Activities beyond the package) and extra nights (“add 1 night”).</div></div>`;
   b += `<div class="dsec"><h4>Add-ons</h4>${svc ? `<div class="svc">${svc}</div>` : `<span class="empty">${r.prevSeg ? "Logged on the first room of this stay" : "None noted"}</span>`}</div>`;
