@@ -986,6 +986,30 @@ function renderBalances(){
   $("balFoot").textContent = (checked ? `Balances from Bookinglayer, last checked ${checked}.` : "Balances come from Bookinglayer every night at 9pm.") + " Tap a guest to see the amount. Add-ons from Activities.";
 }
 
+/* payment message for a guest with a balance (template from Rome) */
+const addonName = n => { const s = String(n || "").replace(/\s+for guest to book/i, "").trim();
+  const tr = s.match(/^(airport|gl|general luna)\s+(pick ?up|drop ?off)/i);
+  if (tr) return (/airport/i.test(tr[1]) ? "Airport" : "GL") + (/pick/i.test(tr[2]) ? " Pick-up" : " Drop-off");
+  return s.replace(/\b([a-z])/g, (m, c) => c.toUpperCase()); };
+function payMsg(r, bal){
+  const first = String(bal.booker || r.guest || "").trim().split(/\s+/)[0] || r.guest;
+  const name = first.charAt(0).toUpperCase() + first.slice(1).toLowerCase();
+  const ad = (bal.addons || []).filter(a => a.amount > 0), sum = Math.round(ad.reduce((a, x) => a + x.amount, 0) * 100) / 100;
+  const parts = [`Hi ${name},`, "I hope you enjoyed your stay with us!🌞✨",
+    `Just a quick reminder about the remaining balance of ${eur(bal.due)}.` + (ad.length ? " You’ve added the ff to your original booking:" : "")];
+  if (ad.length) parts.push(ad.map(a => `• ${addonName(a.name)}${a.qty > 1 ? " x " + a.qty : ""}: ${eur(a.amount)}`).join("\n"), `Total cost of add ons: ${eur(sum)}`);
+  parts.push("Please send us a screenshot of the transaction so we can confirm on our end.", "Here’s our Wise and bank details:",
+    "*WISE*\nAccount Name: Surf and Yoga Retreats Siargao\nWise tag: @surfandyogaretreatssiargao\nEmail: hello@surfnyogasiargao.com",
+    "*BANK TRANSFER (Eur)*\nAccount Name: Surf and Yoga Retreats Siargao\nIBAN: BE71 9056 1290 0769\nSwift/BIC: TRWIBEB1XXX\nBank: Wise\nAddress: Rue du Trône 100, 3rd floor, Brussels, 1050, Belgium");
+  if (bal.portal) parts.push("You can also view your booking details here:\n" + bal.portal);
+  return parts.join("\n\n");
+}
+document.addEventListener("click", e => {
+  const cp = e.target.closest("[data-paycopy]"); if (!cp) return;
+  const t = cp.closest(".dsec").querySelector(".am-txt").textContent;
+  try { navigator.clipboard.writeText(t).then(() => { cp.textContent = "Copied"; setTimeout(() => cp.textContent = "Copy text", 1500); }, () => {}); } catch (x) {}
+});
+
 /* ---------- messages for tomorrow's arrivals ----------
    One WhatsApp message per booking arriving tomorrow, chosen from its pick-up in the sheet:
    airport pick-up with a time, GL pick-up with a time, a pick-up with no time yet, or no transfer.
@@ -1547,6 +1571,14 @@ function openDrawer(id){
     b += `<div class="dsec"><h4>Balance</h4><div><span class="bal-due" style="font-size:18px">${eur(bal.due)} due</span>${Number.isFinite(bal.total) ? ` <span style="color:var(--muted)">of ${eur(bal.total)} total</span>` : ""}</div>`
       + (mt ? `<div style="margin-top:6px"><span class="tag nb">Not in Bookinglayer yet: ${mt}</span></div><div class="foot" style="margin-top:4px">Add these in Bookinglayer before the guest pays; the amount above doesn't include them yet.</div>` : "")
       + `<div class="foot" style="margin-top:6px">From Bookinglayer${bal.status ? " (" + esc(bal.status) + ")" : ""}, checked ${esc(bal.checked || "")}.</div></div>`;
+    // the payment message, once the guest is here
+    if (stayChain(r)[0].start <= TODAY){
+      const msg = payMsg(r, bal), digits = WA[bbk] || "";
+      b += `<div class="dsec pay"><h4>Payment message</h4><pre class="am-txt">${esc(msg)}</pre><div class="am-b" style="margin-top:8px">`
+        + (/^\d{7,}$/.test(digits) ? `<a class="wa" href="https://wa.me/${digits}?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">Open in WhatsApp</a>` : `<span class="am-warn">${WA_LOADED ? "No WhatsApp number for this booking" : "Loading WhatsApp number…"}</span>`)
+        + `<button type="button" class="linkbtn" data-paycopy>Copy text</button></div>`
+        + (bal.portal ? "" : `<div class="foot" style="margin-top:6px">No Customer Portal link saved yet; it's added at 9pm.</div>`) + `</div>`;
+    }
   }
   if (tab.lines.length) b += `<div class="dsec"><h4>Tab · additionals at 30% off</h4>${tabTable(tab)}<div class="foot" style="margin-top:6px">Prices from the PRICE LIST tab (Nov 2025) with 30% off, in euros.${chargeTransfers ? "" : " Pick-ups and drop-offs are not charged (switch in the Additionals panel)."}</div></div>`;
   if (exList) b += `<div class="dsec"><h4>Additionals</h4>${exList}<div class="foot" style="margin-top:6px">Add-on sessions (ticked or logged in Activities beyond the package) and extra nights (“add 1 night”).</div></div>`;
@@ -1612,7 +1644,8 @@ setSync("", "Connecting to the sheet…");
 let WA = {}, waAsked = "", WA_LOADED = false;
 async function loadWhatsApp(){
   if (typeof SCRIPT_URL === "undefined" || !SCRIPT_URL) return;
-  const bks = [...new Set(DATA.filter(r => active(r) && isGuest(r) && !r.prevSeg && r.bk && r.start >= TODAY && r.start < TODAY + 7).map(r => r.bk))].sort();
+  const bks = [...new Set([...DATA.filter(r => active(r) && isGuest(r) && !r.prevSeg && r.bk && r.start >= TODAY && r.start < TODAY + 7).map(r => r.bk),
+    ...balStays().filter(x => x.due !== null && x.due >= 1).map(x => x.r.bk)])].sort();
   const ask = bks.join(",");
   if (!ask){ WA_LOADED = true; renderArrivalMsgs(); return; }
   if (ask === waAsked) return;
@@ -1620,7 +1653,7 @@ async function loadWhatsApp(){
   try {
     const r = await fetch(SCRIPT_URL + (SCRIPT_URL.includes("?") ? "&" : "?") + "wa=" + encodeURIComponent(ask) + "&t=" + Date.now(), {cache: "no-store"});
     const j = await r.json();
-    if (j && j.whatsapp && typeof j.whatsapp === "object"){ WA = j.whatsapp; WA_LOADED = true; renderAgenda(); renderArrivalMsgs(); }
+    if (j && j.whatsapp && typeof j.whatsapp === "object"){ WA = j.whatsapp; WA_LOADED = true; renderAgenda(); renderArrivalMsgs(); if (selected && $("drawer").classList.contains("open")) openDrawer(selected); }
   } catch { waAsked = ""; }
 }
 

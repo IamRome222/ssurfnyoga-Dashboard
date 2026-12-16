@@ -229,12 +229,18 @@ function readBalances_(ss) {
   const sh = ss.getSheetByName(BAL_TAB), out = {};
   if (!sh || sh.getLastRow() < 2) return out;
   const num = v => { const n = Number(String(v).replace(/[^\d.\-]/g, "")); return String(v).trim() === "" || !isFinite(n) ? null : n; };
-  for (const r of sh.getRange(2, 1, sh.getLastRow() - 1, 7).getDisplayValues()) {
+  for (const r of sh.getRange(2, 1, sh.getLastRow() - 1, Math.max(7, Math.min(9, sh.getLastColumn()))).getDisplayValues()) {
     const raw = String(r[0] || "").trim().replace(/^\d{4}-/, "");
     if (!/^\d+$/.test(raw)) continue;
     const items = {};
     String(r[5] || "").split(/[;,]/).forEach(p => { const m = p.trim().match(/^([A-Z]{1,3})\s*[:x×]\s*(\d+)$/); if (m) items[m[1]] = (items[m[1]] || 0) + Number(m[2]); });
-    out[raw.padStart(4, "0")] = { booker: r[1], status: r[2], total: num(r[3]), due: num(r[4]), items: items, checked: r[6] };   // later rows win
+    const due = num(r[4]);
+    // add-ons billed in Bookinglayer, "Surf lesson|2|56.00; Airport Pick Up|1|25.00"
+    const addons = String(r[7] || "").split(";").map(p => p.split("|").map(x => x.trim())).filter(p => p.length === 3 && p[0])
+      .map(p => ({ name: p[0], qty: Number(p[1]) || 1, amount: Number(p[2]) || 0 }));
+    // the portal link signs the guest in, so it is only sent while there is something left to pay
+    const portal = due !== null && due >= 1 && /^https:\/\/bookings\.surfnyogasiargao\.com\//.test(String(r[8] || "")) ? String(r[8]).trim() : "";
+    out[raw.padStart(4, "0")] = { booker: r[1], status: r[2], total: num(r[3]), due: due, items: items, checked: r[6], addons: addons, portal: portal };   // later rows win
   }
   return out;
 }
@@ -308,6 +314,9 @@ function whatsappFor_(ss, list) {
   const want = list.split(",").map(x => x.trim()).filter(x => /^\d{3,5}$/.test(x)).slice(0, 30);
   if (!want.length) return {};
   const soon = arrivingSoon_(sheetsCached_(ss)), sh = ss.getSheetByName("Guest phones"), out = {};
+  // guests with a balance to pay also get their number (for the payment message)
+  const bal = readBalances_(ss);
+  for (const k in bal) if (bal[k].due !== null && bal[k].due >= 1) soon[k] = true;
   if (!sh || sh.getLastRow() < 1) return out;
   for (const r of sh.getRange(1, 1, sh.getLastRow(), 4).getDisplayValues()) {
     // col A is "298", col B is "2026-0298": use B when present, and pad to 4 digits like "(0298)" on the map
