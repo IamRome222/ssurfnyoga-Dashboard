@@ -11,7 +11,7 @@ function doGet(e) {
     const ss = SpreadsheetApp.openById(SHEET_ID);
     if (e && e.parameter && e.parameter.wa) return json({ whatsapp: whatsappFor_(ss, String(e.parameter.wa)) });
     // the booking map only changes when the hourly copy runs, so it is kept for 5 minutes; activities are always read fresh
-    return json({ sheets: sheetsCached_(ss), activities: readActivities_(ss), sync: readSync_(ss), settings: readSettings_(ss), arrivalMsgs: readArrivalMsgs_(ss), arrivalInfo: readArrivalInfo_(ss), balances: readBalances_(ss), generatedAt: new Date().toISOString() });
+    return json({ sheets: sheetsCached_(ss), activities: readActivities_(ss), sync: readSync_(ss), settings: readSettings_(ss), arrivalMsgs: readArrivalMsgs_(ss), arrivalInfo: readArrivalInfo_(ss), balances: readBalances_(ss), log: readActivityLog_(ss), generatedAt: new Date().toISOString() });
   } catch (e) {
     return json({ error: String(e) });
   }
@@ -104,6 +104,16 @@ function codeOf_(label) { const l = String(label); for (const k in ACT_CODES) if
  */
 const LOG_TAB = "Activity log";
 const LOG_HEAD = ["When", "Logged by", "Guest", "Activity", "Change", "Total after", "Stay key", "Entry id"];
+// the last entries of the Activity log, for "who logged what" on the board
+function readActivityLog_(ss) {
+  const sh = ss.getSheetByName(LOG_TAB);
+  if (!sh || sh.getLastRow() < 2) return [];
+  const n = Math.min(500, sh.getLastRow() - 1);
+  return sh.getRange(sh.getLastRow() - n + 1, 1, n, LOG_HEAD.length).getValues()
+    .filter(r => r[0] && r[6])
+    .map(r => ({ at: r[0] instanceof Date ? r[0].toISOString() : String(r[0]), by: String(r[1] || ""), guest: String(r[2] || ""),
+      code: codeOf_(r[3]), delta: Number(r[4]) || 0, total: Number(r[5]) || 0, key: String(r[6]), id: String(r[7] || "") }));
+}
 
 function logSheet_(ss) {
   let sh = ss.getSheetByName(LOG_TAB);

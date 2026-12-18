@@ -302,6 +302,13 @@ body.logmode .wrap{display:none}
 .lg-row:last-child{border-bottom:0}
 .lg-row time{font-family:var(--mono);font-size:12px;color:var(--muted)}
 .lg-row.undone{opacity:.45}
+.lg-row .by{font-weight:700}
+.lg-row .neg{color:var(--warn)}
+.lg-staff{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px}
+.alog{display:grid;gap:4px;font-size:13px}
+.alog div{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:baseline}
+.alog time{font-family:var(--mono);font-size:11.5px;color:var(--muted);white-space:nowrap}
+.alog b{white-space:nowrap}
 .lg-row.undone .what{text-decoration:line-through}
 .lg-row .what{min-width:0}
 .lg-row .who2{display:block;font-size:12.5px;color:var(--muted)}
@@ -440,6 +447,9 @@ body.logmode .wrap{display:none}
   <div class="lg-guests" id="lgGuests"></div>
   <div class="lg-head"><h2>Logged on this phone today</h2><span class="lg-save" id="lgSave"></span></div>
   <div class="lg-list" id="lgList"></div>
+  <div class="lg-head"><h2>Logged today · all staff</h2><span class="foot" id="lgAllCount"></span></div>
+  <div class="lg-staff" id="lgStaff"></div>
+  <div class="lg-list" id="lgAllLog"></div>
   <div class="lg-dock">
     <div class="lg-toast" id="lgToast" role="status" aria-live="polite" hidden></div>
     <div class="lg-sel" id="lgSel"></div>
@@ -1473,7 +1483,39 @@ function renderLog(){
     return `<div class="lg-row${e.undone ? " undone" : ""}"><time>${clock(e.at)}</time><span class="what">${(e.delta || 1) < 0 ? "Removed " + esc(lab.toLowerCase()) : esc(lab)}${e.people.length > 1 ? " ×" + e.people.length : ""}<span class="who2">${esc(joinNames(e.people.map(p => p.guest)))}</span></span>`
       + (e.undone ? `<span class="foot">Undone</span>` : `<button type="button" class="linkbtn" data-undo="${esc(e.id)}">Undo</button>`) + `</div>`;
   }).join("") : `<p class="empty" style="padding:8px 0">Nothing logged on this phone today.</p>`;
+  renderAllLog();
   renderSaveState();
+}
+/* ---------- who logged what (the sheet's "Activity log" tab) ---------- */
+let LOG = [];           // [{at, by, guest, code, delta, total, key, id}], oldest first
+const actLabel = c => (LOG_ACTS.find(a => a[0] === c) || [])[2] || c;
+const logMs = e => Date.parse(e.at) || 0;
+// one tap on several guests is saved as one row per guest with the same entry id ("id:key"); show it as one line
+function groupLog(list){
+  const out = [], seen = new Map();
+  for (const e of list){
+    const base = String(e.id || "").split(":")[0], undo = /:undo:/.test(e.id || "");
+    const k = base ? base + (undo ? ":u" : "") + "|" + e.code + "|" + Math.sign(e.delta) : "";
+    const g = k && seen.get(k);
+    if (g){ g.guests.push(e.guest); continue; }
+    const n = {at: logMs(e), by: e.by, code: e.code, delta: e.delta, undo, guests: [e.guest]};
+    out.push(n); if (k) seen.set(k, n);
+  }
+  return out;
+}
+function renderAllLog(){
+  const today = LOG.filter(e => sameDay(logMs(e))).sort((a, b) => logMs(a) - logMs(b));
+  const rows = groupLog(today).reverse();
+  // sessions per person today, after removals and undos
+  const per = {}; for (const e of today) per[e.by || "No name"] = (per[e.by || "No name"] || 0) + e.delta;
+  const net = Object.entries(per).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+  const tot = net.reduce((a, [, n]) => a + n, 0);
+  $("lgAllCount").textContent = today.length ? `${tot} session${tot === 1 ? "" : "s"} logged` : "";
+  $("lgStaff").innerHTML = net.map(([who, n]) => `<span class="tag">${esc(who)} · ${n}</span>`).join("");
+  $("lgAllLog").innerHTML = rows.length ? rows.map(e => {
+    const lab = actLabel(e.code), neg = e.delta < 0;
+    return `<div class="lg-row"><time>${clock(e.at)}</time><span class="what">${neg ? `<span class="neg">Removed ${esc(lab.toLowerCase())}</span>` : esc(lab)}${e.guests.length > 1 ? " ×" + e.guests.length : ""}<span class="who2">${esc(joinNames(e.guests.filter(Boolean)))}</span></span><span class="by">${esc(e.by || "No name")}</span></div>`;
+  }).join("") : `<p class="empty" style="padding:8px 0">Nothing logged today yet.</p>`;
 }
 // + adds 1 for every selected guest; − removes 1 (only from guests who have at least 1). The selection stays.
 function logActivity(code, delta = 1){
@@ -1583,6 +1625,15 @@ function openDrawer(id){
   if (tab.lines.length) b += `<div class="dsec"><h4>Tab · additionals at 30% off</h4>${tabTable(tab)}<div class="foot" style="margin-top:6px">Prices from the PRICE LIST tab (Nov 2025) with 30% off, in euros.${chargeTransfers ? "" : " Pick-ups and drop-offs are not charged (switch in the Additionals panel)."}</div></div>`;
   if (exList) b += `<div class="dsec"><h4>Additionals</h4>${exList}<div class="foot" style="margin-top:6px">Add-on sessions (ticked or logged in Activities beyond the package) and extra nights (“add 1 night”).</div></div>`;
   b += `<div class="dsec"><h4>Add-ons</h4>${svc ? `<div class="svc">${svc}</div>` : `<span class="empty">${r.prevSeg ? "Logged on the first room of this stay" : "None noted"}</span>`}</div>`;
+  { const keys = new Set(stayRows(stayChain(r)).map(p => p.key)), mine = LOG.filter(e => keys.has(e.key)).sort((a, b) => logMs(a) - logMs(b));
+    if (mine.length){
+      const group = keys.size > 1;
+      b += `<div class="dsec"><h4>Activity log · who logged what</h4><div class="alog">` + mine.slice(-40).reverse().map(e => {
+        const ms = logMs(e), lab = actLabel(e.code);
+        return `<div><time>${esc(fmt(Math.round(Date.UTC(new Date(ms).getFullYear(), new Date(ms).getMonth(), new Date(ms).getDate()) / 864e5)))} ${clock(ms)}</time><span>${e.delta < 0 ? `<span style="color:var(--warn)">${esc(lab)} −${-e.delta}</span>` : `${esc(lab)} +${e.delta}`}${group && e.guest ? " · " + esc(e.guest) : ""}</span><b>${esc(e.by || "No name")}</b></div>`;
+      }).join("") + `</div>${mine.length > 40 ? `<div class="foot" style="margin-top:6px">Latest 40 of ${mine.length}. All entries are in the sheet's "Activity log" tab.</div>` : ""}</div>`;
+    }
+  }
   if (r.notes) b += `<div class="dsec"><h4>Notes from the sheet</h4><div class="note">${esc(r.notes)}</div></div>`;
   if (rel.length) b += `<div class="dsec"><h4>Same booking</h4><div class="rel">${rel.map(x=>`<button data-id="${esc(x.id)}"><span><b>${esc(x.guest)}</b> · ${esc(x.rooms.join("/"))}</span><span class="foot">${fmt(x.start)} – ${fmt(x.checkout)}</span></button>`).join("")}</div></div>`;
   if (r.url) b += `<a class="btn primary" href="${esc(r.url)}" target="_blank" rel="noopener">Open this cell in the sheet ↗</a>`;
@@ -1719,6 +1770,7 @@ function apply(res, storedAt){
   if (res && Array.isArray(res.arrivalMsgs)) loadArrivalMsgs(res.arrivalMsgs);
   if (res && res.arrivalInfo && typeof res.arrivalInfo === "object") AI = res.arrivalInfo;
   if (res && res.balances && typeof res.balances === "object") BAL = res.balances;
+  if (res && Array.isArray(res.log)) LOG = res.log;
   notice(""); renderAll();
   if (selected) openDrawer(selected);
   setSync("live", `Live from Google Sheets · ${hhmm(lastGood)}`, {label:"Refresh", fn: () => refresh()});
