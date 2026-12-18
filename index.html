@@ -447,9 +447,11 @@ body.logmode .wrap{display:none}
   <div class="lg-guests" id="lgGuests"></div>
   <div class="lg-head"><h2>Logged on this phone today</h2><span class="lg-save" id="lgSave"></span></div>
   <div class="lg-list" id="lgList"></div>
+  <div id="lgAllWrap" hidden>
   <div class="lg-head"><h2>Logged today · all staff</h2><span class="foot" id="lgAllCount"></span></div>
   <div class="lg-staff" id="lgStaff"></div>
   <div class="lg-list" id="lgAllLog"></div>
+  </div>
   <div class="lg-dock">
     <div class="lg-toast" id="lgToast" role="status" aria-live="polite" hidden></div>
     <div class="lg-sel" id="lgSel"></div>
@@ -1487,7 +1489,7 @@ function renderLog(){
   renderSaveState();
 }
 /* ---------- who logged what (the sheet's "Activity log" tab) ---------- */
-let LOG = [];           // [{at, by, guest, code, delta, total, key, id}], oldest first
+let LOG = null;         // [{at, by, guest, code, delta, total, key, id}]; null until the script sends it
 const actLabel = c => (LOG_ACTS.find(a => a[0] === c) || [])[2] || c;
 const logMs = e => Date.parse(e.at) || 0;
 // one tap on several guests is saved as one row per guest with the same entry id ("id:key"); show it as one line
@@ -1504,6 +1506,8 @@ function groupLog(list){
   return out;
 }
 function renderAllLog(){
+  $("lgAllWrap").hidden = !Array.isArray(LOG);
+  if (!Array.isArray(LOG)) return;
   const today = LOG.filter(e => sameDay(logMs(e))).sort((a, b) => logMs(a) - logMs(b));
   const rows = groupLog(today).reverse();
   // sessions per person today, after removals and undos
@@ -1625,7 +1629,7 @@ function openDrawer(id){
   if (tab.lines.length) b += `<div class="dsec"><h4>Tab · additionals at 30% off</h4>${tabTable(tab)}<div class="foot" style="margin-top:6px">Prices from the PRICE LIST tab (Nov 2025) with 30% off, in euros.${chargeTransfers ? "" : " Pick-ups and drop-offs are not charged (switch in the Additionals panel)."}</div></div>`;
   if (exList) b += `<div class="dsec"><h4>Additionals</h4>${exList}<div class="foot" style="margin-top:6px">Add-on sessions (ticked or logged in Activities beyond the package) and extra nights (“add 1 night”).</div></div>`;
   b += `<div class="dsec"><h4>Add-ons</h4>${svc ? `<div class="svc">${svc}</div>` : `<span class="empty">${r.prevSeg ? "Logged on the first room of this stay" : "None noted"}</span>`}</div>`;
-  { const keys = new Set(stayRows(stayChain(r)).map(p => p.key)), mine = LOG.filter(e => keys.has(e.key)).sort((a, b) => logMs(a) - logMs(b));
+  if (Array.isArray(LOG)) { const keys = new Set(stayRows(stayChain(r)).map(p => p.key)), mine = LOG.filter(e => keys.has(e.key)).sort((a, b) => logMs(a) - logMs(b));
     if (mine.length){
       const group = keys.size > 1;
       b += `<div class="dsec"><h4>Activity log · who logged what</h4><div class="alog">` + mine.slice(-40).reverse().map(e => {
